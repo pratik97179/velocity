@@ -39,7 +39,7 @@ class GraphStage extends StatefulWidget {
 
 class _GraphStageState extends State<GraphStage> {
   final ValueNotifier<PlaneView> _view = ValueNotifier(const PlaneView());
-  final ValueNotifier<Camera> _camera = ValueNotifier(const Camera());
+  final ValueNotifier<Camera> _camera = ValueNotifier(Camera.upright());
   final ValueNotifier<double> _solidZoom = ValueNotifier(1);
   late final SurfaceScene _scene = SurfaceScene(widget.model, _solidZoom);
   late Size _size;
@@ -169,14 +169,7 @@ class _GraphStageState extends State<GraphStage> {
   }
 
   void _moveCamera(Offset turn, double zoom) {
-    final camera = _camera.value;
-    _setCamera(
-      camera.copyWith(
-        yaw: camera.yaw - turn.dx * 0.008,
-        pitch: camera.pitch + turn.dy * 0.006,
-        zoom: zoom,
-      ),
-    );
+    _setCamera(_camera.value.turned(turn).copyWith(zoom: zoom));
   }
 
   void _setCamera(Camera camera) {
@@ -224,7 +217,7 @@ class _GraphStageState extends State<GraphStage> {
     if (_isFlat) {
       _view.value = const PlaneView();
     } else {
-      _setCamera(const Camera());
+      _setCamera(Camera.upright());
     }
   }
 

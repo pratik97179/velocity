@@ -13,24 +13,36 @@ import 'surface_scene.dart';
 
 /// Where the 3D scene is seen from.
 class Camera {
-  const Camera({
-    this.yaw = -1.9,
-    this.pitch = 0.6,
-    this.zoom = 1,
-    this.distance = defaultDistance,
-  });
+  const Camera._(this.right, this.up, this.back, this.zoom, this.distance);
 
-  static const double defaultDistance = 25;
+  /// A camera that looks at the origin with the z-axis upright.
+  factory Camera.upright({
+    double yaw = -1.9,
+    double pitch = 0.6,
+    double zoom = 1,
+    double distance = 25,
+  }) {
+    final (cosYaw, sinYaw) = (math.cos(yaw), math.sin(yaw));
+    final (cosPitch, sinPitch) = (math.cos(pitch), math.sin(pitch));
+    return Camera._(
+      (x: -sinYaw, y: cosYaw, z: 0),
+      (x: -cosYaw * sinPitch, y: -sinYaw * sinPitch, z: cosPitch),
+      (x: cosYaw * cosPitch, y: sinYaw * cosPitch, z: sinPitch),
+      zoom,
+      distance,
+    );
+  }
+
   static const double minDistance = 8;
   static const double maxDistance = 60;
-
-  static const double minPitch = 0.04;
-  static const double maxPitch = 1.45;
   static const double minZoom = 1e-4;
   static const double maxZoom = 1e4;
 
-  final double yaw;
-  final double pitch;
+  /// Directions in the scene that point right and up on the screen, and from the
+  /// scene to the camera.
+  final Direction right;
+  final Direction up;
+  final Direction back;
 
   /// Scene units per graph unit. The scene keeps its size, so zooming out shows
   /// more of the graph instead of a smaller one.
@@ -39,17 +51,50 @@ class Camera {
   /// How far away the camera is, in scene units.
   final double distance;
 
-  Camera copyWith({
-    double? yaw,
-    double? pitch,
-    double? zoom,
-    double? distance,
-  }) => Camera(
-    yaw: yaw ?? this.yaw,
-    pitch: (pitch ?? this.pitch).clamp(minPitch, maxPitch),
-    zoom: (zoom ?? this.zoom).clamp(minZoom, maxZoom),
-    distance: (distance ?? this.distance).clamp(minDistance, maxDistance),
+  Camera copyWith({double? zoom, double? distance}) => Camera._(
+    right,
+    up,
+    back,
+    (zoom ?? this.zoom).clamp(minZoom, maxZoom),
+    (distance ?? this.distance).clamp(minDistance, maxDistance),
   );
+
+  /// Turns the scene as if the finger were rolling it. There is no fixed up, so
+  /// it can turn all the way round in every direction.
+  Camera turned(Offset drag) {
+    const perPixel = 0.008;
+    final (cosX, sinX) = (
+      math.cos(drag.dx * perPixel),
+      math.sin(drag.dx * perPixel),
+    );
+    final (cosY, sinY) = (
+      math.cos(drag.dy * perPixel),
+      math.sin(drag.dy * perPixel),
+    );
+    final sideways = _mix(back, cosX, right, -sinX);
+    final newBack = _mix(sideways, cosY, up, sinY);
+    final newUp = _mix(up, cosY, sideways, -sinY);
+    // Rebuilt from the other two, so rounding errors never skew the view.
+    final newRight = unit(
+      newUp.y * newBack.z - newUp.z * newBack.y,
+      newUp.z * newBack.x - newUp.x * newBack.z,
+      newUp.x * newBack.y - newUp.y * newBack.x,
+    );
+    return Camera._(
+      newRight,
+      unit(
+        newBack.y * newRight.z - newBack.z * newRight.y,
+        newBack.z * newRight.x - newBack.x * newRight.z,
+        newBack.x * newRight.y - newBack.y * newRight.x,
+      ),
+      unit(newBack.x, newBack.y, newBack.z),
+      zoom,
+      distance,
+    );
+  }
+
+  static Direction _mix(Direction a, double p, Direction b, double q) =>
+      (x: a.x * p + b.x * q, y: a.y * p + b.y * q, z: a.z * p + b.z * q);
 }
 
 /// Projects scene points onto the canvas.
@@ -57,20 +102,10 @@ class Projection {
   Projection(Camera camera, Rect stage)
     : _centre = stage.center,
       _distance = camera.distance,
-      _scale = _scaleFor(stage) {
-    final cosYaw = math.cos(camera.yaw);
-    final sinYaw = math.sin(camera.yaw);
-    final cosPitch = math.cos(camera.pitch);
-    final sinPitch = math.sin(camera.pitch);
-    _back = (x: cosYaw * cosPitch, y: sinYaw * cosPitch, z: sinPitch);
-    _right = (x: -sinYaw, y: cosYaw, z: 0);
-    _up = (x: -cosYaw * sinPitch, y: -sinYaw * sinPitch, z: cosPitch);
-  }
-
-  final double _distance;
-
-  /// Closer than this, points are too near or behind the camera.
-  static const double nearest = 1;
+      _scale = _scaleFor(stage),
+      _back = camera.back,
+      _right = camera.right,
+      _up = camera.up;
 
   /// On tall screens the scene runs past the sides, which uses the height.
   static double _scaleFor(Rect stage) =>
@@ -80,13 +115,16 @@ class Projection {
   static double halfHeight(Rect stage, double distance) =>
       stage.height / 2 / (_scaleFor(stage) / distance);
 
+  /// Closer than this, points are too near or behind the camera.
+  static const double nearest = 1;
+
+  final double _distance;
   final Offset _centre;
   final double _scale;
 
-  /// Direction from the scene to the camera.
-  late final Direction _back;
-  late final Direction _right;
-  late final Direction _up;
+  final Direction _back;
+  final Direction _right;
+  final Direction _up;
 
   double depth(double x, double y, double z) =>
       _distance - (x * _back.x + y * _back.y + z * _back.z);
@@ -298,7 +336,9 @@ class SurfacePainter extends CustomPainter {
       }
 
       // Seen end on, an axis has no room for its numbers.
-      final room = (project(at(spacing)) - project(at(0))).distance;
+      final onScreen = project(at(spacing)) - project(at(0));
+      final room = onScreen.distance;
+      final isUpright = onScreen.dy.abs() > onScreen.dx.abs() * 2;
       for (
         var tick = (from / spacing).ceil();
         tick * spacing < to - 0.6;
@@ -319,7 +359,7 @@ class SurfacePainter extends CustomPainter {
           text: number,
           at:
               project(p) +
-              (axis == 2
+              (isUpright
                   ? Offset(-number.width - 7, -number.height / 2)
                   : Offset(-number.width / 2, 6)),
           depth: depth(p) - 0.6,
