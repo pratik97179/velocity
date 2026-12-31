@@ -50,14 +50,3 @@ flutter run
 ```
 
 The project includes Android, iOS, web, macOS, Windows and Linux targets. So far it has been run on Android only.
-
-## Project structure
-
-| File | Purpose |
-|---|---|
-| `lib/main.dart` | Screen, playback, duration slider and gestures |
-| `lib/cosine_painter.dart` | Coordinate mapping, curves, speed colours, grid and markers |
-
-## Contributing
-
-`main` is the default branch and `dev` is the development branch. Create work branches from `dev` with descriptive names, such as `feat/equation-input`, and merge them back into `dev`. Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/).
