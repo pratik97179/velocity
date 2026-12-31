@@ -101,12 +101,17 @@ class _GraphScreenState extends State<GraphScreen>
     const card = GraphCard.defaultHeight;
     final top = media.padding.top + _margin;
     final bottom = media.padding.bottom + _margin;
+    final hasSliders = _model.items.any(
+      (item) => item.equation?.parameters.isNotEmpty ?? false,
+    );
     final stage = Rect.fromLTRB(
       0,
       top + _topBarHeight + _gap,
       size.width,
-      // Room for the equations and one slider above them.
-      size.height - bottom - 2 * (card + _gap) - EquationColumn.sliderExtent,
+      size.height -
+          bottom -
+          2 * (card + _gap) -
+          (hasSliders ? EquationColumn.sliderExtent : 0),
     );
     return Stack(
       children: [

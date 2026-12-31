@@ -11,7 +11,7 @@ import 'surface_scene.dart';
 
 /// Where the 3D scene is seen from.
 class Camera {
-  const Camera({this.yaw = -0.95, this.pitch = 0.5, this.zoom = 1});
+  const Camera({this.yaw = -0.95, this.pitch = 0.72, this.zoom = 1});
 
   static const double minPitch = 0.04;
   static const double maxPitch = 1.45;
@@ -28,9 +28,15 @@ class Camera {
 
 /// Projects scene points onto the canvas.
 class Projection {
-  Projection(Camera camera, Rect stage)
-    : centre = stage.center,
-      _scale = 1.55 * math.min(stage.width, stage.height * 1.05) {
+  /// [middle] is the height shown at the centre of the [stage].
+  Projection(Camera camera, Rect stage, double middle)
+    : centre =
+          stage.center +
+          Offset(
+            0,
+            middle * math.cos(camera.pitch) * _scaleFor(stage) / _distance,
+          ),
+      _scale = _scaleFor(stage) {
     final cosYaw = math.cos(camera.yaw);
     final sinYaw = math.sin(camera.yaw);
     final cosPitch = math.cos(camera.pitch);
@@ -43,6 +49,17 @@ class Projection {
       y: _back.y * _distance,
       z: _back.z * _distance,
     );
+  }
+
+  /// On tall screens the corners of the scene may leave the sides, which uses
+  /// the height much better.
+  static double _scaleFor(Rect stage) =>
+      1.6 * math.min(stage.width * 1.55, stage.height * 1.05);
+
+  /// How far surfaces can rise and fall before they leave the [stage].
+  static double heightLimitFor(Rect stage) {
+    final unit = _scaleFor(stage) / _distance;
+    return ((stage.height / 2 / unit - 3) / 0.75).clamp(4.0, 8.0);
   }
 
   final Offset centre;
@@ -200,7 +217,6 @@ class SurfacePainter extends CustomPainter {
 
   static const int _meshLine = 0x59000000;
   static const double _axisLength = 6.1;
-  static const double _axisHeight = 4.4;
 
   /// The surface is revealed from low x to high x.
   double get _sweep => progress.value >= 1
@@ -219,7 +235,7 @@ class SurfacePainter extends CustomPainter {
     canvas.clipRect(Offset.zero & size);
     // Bring the scene up to date before any part of it is drawn.
     final meshes = scene.meshes;
-    final projection = Projection(camera.value, stage);
+    final projection = Projection(camera.value, stage, scene.middle);
     _paintFloor(canvas, projection);
     _paintAxes(canvas, projection, isHidden: true);
     _paintSurfaces(canvas, projection, meshes);
@@ -235,7 +251,7 @@ class SurfacePainter extends CustomPainter {
     for (var k = 0; k < count * count; k++) {
       final x = Scene.floorCoordinate(k % count);
       final y = Scene.floorCoordinate(k ~/ count);
-      final point = projection.project(x, y, Scene.floorHeight);
+      final point = projection.project(x, y, scene.floorHeight);
       positions[k * 2] = point.dx;
       positions[k * 2 + 1] = point.dy;
 
@@ -254,9 +270,9 @@ class SurfacePainter extends CustomPainter {
 
       colors[k] =
           0xFF000000 |
-          channel(0.30, 0.36, 0.86, Palette.ground.r) << 16 |
-          channel(0.335, 0.40, 0.80, Palette.ground.g) << 8 |
-          channel(0.41, 0.50, 0.72, Palette.ground.b);
+          channel(0.38, 0.42, 0.84, Palette.ground.r) << 16 |
+          channel(0.42, 0.45, 0.80, Palette.ground.g) << 8 |
+          channel(0.52, 0.52, 0.74, Palette.ground.b);
     }
     final indices = Uint16List(Scene.floorCells * Scene.floorCells * 6);
     var n = 0;
@@ -304,13 +320,13 @@ class SurfacePainter extends CustomPainter {
         );
         canvas
           ..drawLine(
-            projection.project(a, b, Scene.floorHeight),
-            projection.project(a, c, Scene.floorHeight),
+            projection.project(a, b, scene.floorHeight),
+            projection.project(a, c, scene.floorHeight),
             paint,
           )
           ..drawLine(
-            projection.project(b, a, Scene.floorHeight),
-            projection.project(c, a, Scene.floorHeight),
+            projection.project(b, a, scene.floorHeight),
+            projection.project(c, a, scene.floorHeight),
             paint,
           );
       }
@@ -413,6 +429,17 @@ class SurfacePainter extends CustomPainter {
     final d = c + 1;
     final heights = mesh.heights;
     if ((heights[a] + heights[b] + heights[c] + heights[d]).isNaN) return;
+    // A drop this large within one cell is a break, as in tan(x), not a slope.
+    final span =
+        math.max(
+          math.max(heights[a], heights[b]),
+          math.max(heights[c], heights[d]),
+        ) -
+        math.min(
+          math.min(heights[a], heights[b]),
+          math.min(heights[c], heights[d]),
+        );
+    if (span > scene.heightLimit) return;
 
     void triangle(int p, int q, int r) {
       final cross =
@@ -487,8 +514,8 @@ class SurfacePainter extends CustomPainter {
       ..strokeWidth = 1.6
       ..strokeCap = StrokeCap.round;
     for (var axis = 0; axis < 3; axis++) {
-      final from = axis == 2 ? Scene.floorHeight : -_axisLength;
-      final to = axis == 2 ? _axisHeight : _axisLength;
+      final from = axis == 2 ? scene.floorHeight : -_axisLength;
+      final to = axis == 2 ? scene.axisHeight : _axisLength;
       Direction at(double t) =>
           (x: axis == 0 ? t : 0, y: axis == 1 ? t : 0, z: axis == 2 ? t : 0);
       Offset project(Direction p) => projection.project(p.x, p.y, p.z);
@@ -503,6 +530,8 @@ class SurfacePainter extends CustomPainter {
 
       if (isHidden) continue;
       final spacing = _tickSpacing;
+      // Seen end on, an axis has no room for its numbers.
+      final room = (project(at(spacing)) - project(at(0))).distance;
       for (
         var tick = (from / spacing).ceil();
         tick * spacing < to - 0.2;
@@ -518,7 +547,9 @@ class SurfacePainter extends CustomPainter {
           projection.project(p.x + dx, p.y, p.z + dz),
           paint,
         );
-        if (!model.options.contains(GraphOption.numbers)) continue;
+        if (!model.options.contains(GraphOption.numbers) || room < 14) {
+          continue;
+        }
         final number = gridLabel(tick, _tickStep, labelSize);
         final beside = axis == 2
             ? Offset(-number.width - 7, -number.height / 2)
@@ -561,8 +592,16 @@ class SurfacePainter extends CustomPainter {
     final eye = projection.eye;
     final ray = unit(eye.x - p.x, eye.y - p.y, eye.z - p.z);
     return scene.meshes.any(
-      (mesh) =>
-          isBlocked(mesh.heights, p.x, p.y, p.z, ray, step: 0.2, maxX: _sweep),
+      (mesh) => isBlocked(
+        mesh.heights,
+        p.x,
+        p.y,
+        p.z,
+        ray,
+        step: 0.2,
+        top: scene.heightLimit,
+        maxX: _sweep,
+      ),
     );
   }
 

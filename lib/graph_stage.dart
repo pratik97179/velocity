@@ -56,7 +56,8 @@ class _GraphStageState extends State<GraphStage> {
   bool get _isFlat => _model.space == GraphSpace.flat;
   PlaneTransform get _transform =>
       PlaneTransform(_size, widget.stage, _view.value);
-  Projection get _projection => Projection(_camera.value, widget.stage);
+  Projection get _projection =>
+      Projection(_camera.value, widget.stage, _scene.middle);
 
   @override
   void initState() {
@@ -115,7 +116,7 @@ class _GraphStageState extends State<GraphStage> {
               values[xIndex] = x / zoom;
               values[yIndex] = y / zoom;
               final z = equation.evaluate(values) * zoom;
-              return z.abs() <= Scene.maxHeight
+              return z.abs() <= _scene.heightLimit
                   ? _projection.project(x, y, z)
                   : null;
             },
@@ -211,6 +212,7 @@ class _GraphStageState extends State<GraphStage> {
     return LayoutBuilder(
       builder: (context, constraints) {
         _size = constraints.biggest;
+        _scene.heightLimit = Projection.heightLimitFor(widget.stage);
         return Stack(
           fit: StackFit.expand,
           children: [
