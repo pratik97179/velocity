@@ -14,6 +14,9 @@ Values newValues() => Float64List(27);
 int variableIndex(String name) =>
     name == theta ? 26 : name.codeUnitAt(0) - 'a'.codeUnitAt(0);
 
+/// The kind of graph an equation is typed into.
+enum GraphSpace { flat, solid }
+
 /// Decides how an equation is drawn.
 enum EquationKind {
   /// y = f(x), traced along x.
@@ -27,6 +30,9 @@ enum EquationKind {
 
   /// Any other relation between x and y, drawn where [Equation.evaluate] is 0.
   implicit,
+
+  /// z = f(x, y), drawn as a surface. Only used in [GraphSpace.solid].
+  surface,
 }
 
 class EquationException implements Exception {
@@ -45,18 +51,20 @@ class Equation {
   const Equation._(this.kind, this.evaluate, this.parameters);
 
   /// Throws an [EquationException] if [source] is not a drawable equation.
-  factory Equation.parse(String source) {
+  factory Equation.parse(String source, {GraphSpace space = GraphSpace.flat}) {
     try {
-      return Equation._parse(source);
+      return Equation._parse(source, space);
     } on EquationException catch (error) {
-      if (error.isIncomplete || !_endsInPartialName(source)) rethrow;
+      if (error.isIncomplete || !_endsInPartialName(source, space)) {
+        rethrow;
+      }
       throw EquationException(error.message, isIncomplete: true);
     }
   }
 
   /// True when finishing the last name fixes the equation. For example, y = sqr
   /// contains r, but y = sqrt(0) does not.
-  static bool _endsInPartialName(String source) {
+  static bool _endsInPartialName(String source, GraphSpace space) {
     final text = source.toLowerCase();
     for (final name in _longNames) {
       for (var typed = 1; typed < name.length; typed++) {
@@ -64,7 +72,7 @@ class Equation {
         final rest = name.substring(typed);
         final argument = _functions.containsKey(name) ? '(0)' : '';
         try {
-          Equation._parse('$text$rest$argument');
+          Equation._parse('$text$rest$argument', space);
           return true;
         } on EquationException catch (error) {
           if (error.isIncomplete) return true;
@@ -74,13 +82,46 @@ class Equation {
     return false;
   }
 
-  factory Equation._parse(String source) {
+  factory Equation._parse(String source, GraphSpace space) => switch (space) {
+    GraphSpace.flat => Equation._parseFlat(source),
+    GraphSpace.solid => Equation._parseSolid(source),
+  };
+
+  factory Equation._parseSolid(String source) {
+    final sides = [for (final side in source.split('=')) _Parser(side).parse()];
+    if (sides.length > 2) {
+      throw const EquationException('Use only one = sign');
+    }
+    const others = {'z', 'r', theta};
+    if (sides.length == 1) {
+      if (sides[0].usesAny(others)) {
+        throw const EquationException(
+          'Add an = sign, like z = x + y',
+          isIncomplete: true,
+        );
+      }
+      return _explicit(EquationKind.surface, sides[0]);
+    }
+    final [left, right] = sides;
+    if (left.name == 'z' && !right.usesAny(others)) {
+      return _explicit(EquationKind.surface, right);
+    }
+    if (right.name == 'z' && !left.usesAny(others)) {
+      return _explicit(EquationKind.surface, left);
+    }
+    throw const EquationException('In 3D, write z = with x and y');
+  }
+
+  factory Equation._parseFlat(String source) {
     final sides = source.split('=');
     if (sides.length > 2) {
       throw const EquationException('Use only one = sign');
     }
     if (sides.length == 1) {
       final expression = _Parser(source).parse();
+      if (expression.usesAny(const {'z'})) {
+        throw const EquationException('Switch to 3D to draw z');
+      }
       if (expression.usesAny(const {'y', 'r', theta})) {
         throw const EquationException(
           'Add an = sign, like y = x or r = θ',
@@ -92,6 +133,9 @@ class Equation {
 
     final left = _Parser(sides[0]).parse();
     final right = _Parser(sides[1]).parse();
+    if (left.usesAny(const {'z'}) || right.usesAny(const {'z'})) {
+      throw const EquationException('Switch to 3D to draw z');
+    }
     for (final (kind, name, others) in const [
       (EquationKind.yOfX, 'y', {'y', 'r', theta}),
       (EquationKind.xOfY, 'x', {'x', 'r', theta}),
@@ -132,7 +176,7 @@ class Equation {
       );
 
   static List<String> _parametersOf(Set<String> variables) =>
-      variables.difference(const {'x', 'y', 'r', theta}).toList()..sort();
+      variables.difference(const {'x', 'y', 'z', 'r', theta}).toList()..sort();
 
   final EquationKind kind;
 
