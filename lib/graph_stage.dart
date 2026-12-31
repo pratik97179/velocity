@@ -46,6 +46,7 @@ class _GraphStageState extends State<GraphStage> {
 
   // Captured when a drag or pinch starts.
   late double _startZoom;
+  late double _startAngle;
   late Offset _grabbedPoint;
 
   List<GraphHandle> _handles = const [];
@@ -154,13 +155,18 @@ class _GraphStageState extends State<GraphStage> {
   void _onScaleStart(ScaleStartDetails details) {
     widget.onMovingChanged(true);
     _startZoom = _isFlat ? _view.value.zoom : _camera.value.zoom;
+    _startAngle = _view.value.angle;
     _grabbedPoint = _transform.toGraph(details.localFocalPoint);
   }
 
   void _onScaleUpdate(ScaleUpdateDetails details) {
     final zoom = _startZoom * details.scale;
     if (_isFlat) {
-      _movePlane(details.localFocalPoint, zoom);
+      _movePlane(
+        details.localFocalPoint,
+        zoom,
+        _settledAngle(_startAngle + _intendedTwist(details.rotation)),
+      );
       return;
     }
     // Two fingers only zoom, because they rarely move evenly.
@@ -187,18 +193,32 @@ class _GraphStageState extends State<GraphStage> {
     _scene.heightLimit = (halfHeight * 1.2).clamp(5.0, 16.0);
   }
 
-  /// Zooms while keeping the grabbed point under the fingers.
-  void _movePlane(Offset focalPoint, double zoom) {
+  /// Fingers always twist a little while they pinch, so small twists do nothing.
+  static double _intendedTwist(double twist) {
+    const slack = 0.2;
+    return twist.abs() <= slack ? 0 : twist - slack * twist.sign;
+  }
+
+  /// Makes it easy to end up exactly upright or on a side.
+  static double _settledAngle(double angle) {
+    const quarter = math.pi / 2;
+    final nearest = (angle / quarter).round() * quarter;
+    return (angle - nearest).abs() < 0.07 ? nearest : angle;
+  }
+
+  /// Zooms and turns while keeping the grabbed point under the fingers.
+  void _movePlane(Offset focalPoint, double zoom, double angle) {
     final center = _view.value.center;
     zoom = zoom.clamp(PlaneView.minZoom, PlaneView.maxZoom);
     final underFingers = PlaneTransform(
       _size,
       widget.stage,
-      PlaneView(center: center, zoom: zoom),
+      PlaneView(center: center, zoom: zoom, angle: angle),
     ).toGraph(focalPoint);
     _view.value = PlaneView(
       center: center + _grabbedPoint - underFingers,
       zoom: zoom,
+      angle: angle,
     );
   }
 
@@ -207,7 +227,11 @@ class _GraphStageState extends State<GraphStage> {
     final factor = math.exp(-event.scrollDelta.dy * 0.0016);
     if (_isFlat) {
       _grabbedPoint = _transform.toGraph(event.localPosition);
-      _movePlane(event.localPosition, _view.value.zoom * factor);
+      _movePlane(
+        event.localPosition,
+        _view.value.zoom * factor,
+        _view.value.angle,
+      );
     } else {
       _moveCamera(Offset.zero, _camera.value.zoom * factor);
     }
@@ -284,6 +308,20 @@ class _GraphStageState extends State<GraphStage> {
                 ],
               ),
             ),
+            Positioned(
+              right: 6,
+              top: widget.stage.bottom - 50,
+              child: IconButton(
+                onPressed: _resetView,
+                tooltip: 'Reset view',
+                icon: const Icon(Icons.restart_alt_rounded, size: 22),
+                style: IconButton.styleFrom(
+                  backgroundColor: Palette.card,
+                  foregroundColor: Palette.ink,
+                  fixedSize: const Size.square(44),
+                ),
+              ),
+            ),
             if (!_isFlat)
               Positioned(
                 right: 6,
@@ -292,7 +330,7 @@ class _GraphStageState extends State<GraphStage> {
                 child: Center(
                   child: _DistanceSlider(
                     camera: _camera,
-                    length: math.min(widget.stage.height * 0.6, 260),
+                    length: (widget.stage.height - 160).clamp(60.0, 260.0),
                     onChanged: _setCamera,
                   ),
                 ),

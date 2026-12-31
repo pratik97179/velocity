@@ -9,7 +9,7 @@ import 'palette.dart';
 
 /// Which part of the 2D graph is visible.
 class PlaneView {
-  const PlaneView({this.center = Offset.zero, this.zoom = 1});
+  const PlaneView({this.center = Offset.zero, this.zoom = 1, this.angle = 0});
 
   /// Far enough to feel endless, while numbers stay accurate.
   static const double minZoom = 1e-6;
@@ -20,6 +20,9 @@ class PlaneView {
 
   /// Shared by both axes, so graphs keep their true proportions.
   final double zoom;
+
+  /// How far the graph is turned, clockwise in radians.
+  final double angle;
 }
 
 /// Smallest 1, 2 or 5 times a power of ten that is at least [minimum].
@@ -66,22 +69,42 @@ class PlaneTransform {
   /// Pixels per unit.
   final double scale;
 
+  late final double _cos = math.cos(view.angle);
+  late final double _sin = math.sin(view.angle);
+
   // Canvas y grows downward, so graph y is flipped.
-  Offset toCanvas(Offset point) => Offset(
-    stage.center.dx + (point.dx - view.center.dx) * scale,
-    stage.center.dy - (point.dy - view.center.dy) * scale,
-  );
+  Offset toCanvas(Offset point) {
+    final x = (point.dx - view.center.dx) * scale;
+    final y = -(point.dy - view.center.dy) * scale;
+    return stage.center + Offset(x * _cos - y * _sin, x * _sin + y * _cos);
+  }
 
-  Offset toGraph(Offset point) => Offset(
-    view.center.dx + (point.dx - stage.center.dx) / scale,
-    view.center.dy - (point.dy - stage.center.dy) / scale,
-  );
+  Offset toGraph(Offset point) {
+    final turned = point - stage.center;
+    final x = turned.dx * _cos + turned.dy * _sin;
+    final y = turned.dy * _cos - turned.dx * _sin;
+    return view.center + Offset(x / scale, -y / scale);
+  }
 
-  /// The visible part of the graph. Its top is the smallest y.
-  Rect get bounds => Rect.fromPoints(
-    toGraph(Offset.zero),
-    toGraph(size.bottomRight(Offset.zero)),
-  );
+  /// The smallest upright part of the graph that covers the canvas. Its top is
+  /// the smallest y.
+  Rect get bounds {
+    final canvas = Offset.zero & size;
+    final corners = [
+      canvas.topLeft,
+      canvas.topRight,
+      canvas.bottomLeft,
+      canvas.bottomRight,
+    ].map(toGraph);
+    final xs = corners.map((corner) => corner.dx);
+    final ys = corners.map((corner) => corner.dy);
+    return Rect.fromLTRB(
+      xs.reduce(math.min),
+      ys.reduce(math.min),
+      xs.reduce(math.max),
+      ys.reduce(math.max),
+    );
+  }
 }
 
 /// A curve traced by one input that grows at a constant rate.
@@ -352,75 +375,138 @@ class PlanePainter extends CustomPainter {
   }
 
   void _paintGrid(Canvas canvas, PlaneTransform transform) {
-    final size = transform.size;
     final bounds = transform.bounds;
-    final origin = transform.toCanvas(Offset.zero);
     final step = gridStep(_minCell / transform.scale);
+    Offset at(double x, double y) => transform.toCanvas(Offset(x, y));
 
     // Grid lines are numbered from the origin: line i is at i times the step.
-    final columns = [
-      for (var i = (bounds.left / step).ceil(); i * step <= bounds.right; i++)
-        (i, transform.toCanvas(Offset(i * step, 0)).dx),
-    ];
-    final rows = [
-      for (var i = (bounds.top / step).ceil(); i * step <= bounds.bottom; i++)
-        (i, transform.toCanvas(Offset(0, i * step)).dy),
-    ];
+    Iterable<int> linesIn(double from, double to) sync* {
+      for (var i = (from / step).ceil(); i * step <= to; i++) {
+        yield i;
+      }
+    }
+
+    void drawColumn(double x, Paint paint) =>
+        canvas.drawLine(at(x, bounds.top), at(x, bounds.bottom), paint);
+    void drawRow(double y, Paint paint) =>
+        canvas.drawLine(at(bounds.left, y), at(bounds.right, y), paint);
 
     if (model.options.contains(GraphOption.grid)) {
       final paint = Paint()
         ..color = Palette.grid
         ..strokeWidth = 1;
-      for (final (_, x) in columns) {
-        canvas.drawLine(Offset(x, 0), Offset(x, size.height), paint);
+      for (final i in linesIn(bounds.left, bounds.right)) {
+        drawColumn(i * step, paint);
       }
-      for (final (_, y) in rows) {
-        canvas.drawLine(Offset(0, y), Offset(size.width, y), paint);
+      for (final i in linesIn(bounds.top, bounds.bottom)) {
+        drawRow(i * step, paint);
       }
     }
 
     final axisPaint = Paint()
       ..color = Palette.axis
       ..strokeWidth = 1.4;
-    canvas
-      ..drawLine(Offset(0, origin.dy), Offset(size.width, origin.dy), axisPaint)
-      ..drawLine(
-        Offset(origin.dx, 0),
-        Offset(origin.dx, size.height),
-        axisPaint,
-      );
+    drawColumn(0, axisPaint);
+    drawRow(0, axisPaint);
 
     if (!model.options.contains(GraphOption.numbers)) return;
-    // Numbers stay on the stage when their axis is off screen.
+    final alongX = at(1, 0) - at(0, 0);
+    _paintNumbers(
+      canvas,
+      linesIn(bounds.left, bounds.right).toList(),
+      step,
+      spacing: alongX / alongX.distance * step * transform.scale,
+      lineAt: (x) => (at(x, bounds.top), at(x, bounds.bottom), at(x, 0)),
+    );
+    final alongY = at(0, 1) - at(0, 0);
+    _paintNumbers(
+      canvas,
+      linesIn(bounds.top, bounds.bottom).toList(),
+      step,
+      spacing: alongY / alongY.distance * step * transform.scale,
+      lineAt: (y) => (at(bounds.left, y), at(bounds.right, y), at(0, y)),
+    );
+  }
+
+  /// Writes a number where each grid line meets the other axis, or as close to
+  /// it as the [stage] allows. Numbers stay upright when the graph is turned.
+  void _paintNumbers(
+    Canvas canvas,
+    List<int> lines,
+    double step, {
+    required Offset spacing,
+    required (Offset, Offset, Offset) Function(double at) lineAt,
+  }) {
+    if (lines.isEmpty) return;
     // Long numbers skip lines, so they never run into each other.
     var widest = 0.0;
-    for (final (i, _) in [?columns.firstOrNull, ?columns.lastOrNull]) {
+    var height = 0.0;
+    for (final i in {lines.first, lines.last}) {
       final label = gridLabel(i, step, labelSize);
       widest = math.max(widest, label.width);
+      height = label.height;
       label.dispose();
     }
-    final every = ((widest + 2 * _labelGap) / (step * transform.scale)).ceil();
-    for (final (i, x) in columns) {
+    final every = math.max(
+      1,
+      math
+          .min(
+            (widest + 2 * _labelGap) / spacing.dx.abs(),
+            (height + _labelGap) / spacing.dy.abs(),
+          )
+          .ceil(),
+    );
+    final isAcross = spacing.dx.abs() >= spacing.dy.abs();
+    final area = Rect.fromLTRB(
+      stage.left + (isAcross ? 0 : widest + 2 * _labelGap),
+      stage.top,
+      stage.right - _labelGap,
+      stage.bottom - (isAcross ? height + _labelGap : 0),
+    );
+    for (final i in lines) {
       if (i == 0 || i % every != 0) continue;
+      final (from, to, onAxis) = lineAt(i * step);
+      final place = _nearestInside(from, to, onAxis, area);
+      if (place == null) continue;
       final label = gridLabel(i, step, labelSize);
-      final y = math.max(
-        stage.top,
-        math.min(origin.dy + _labelGap, stage.bottom - label.height),
-      );
       label
-        ..paint(canvas, Offset(x - label.width / 2, y))
+        ..paint(
+          canvas,
+          place +
+              (isAcross
+                  ? Offset(-label.width / 2, _labelGap)
+                  : Offset(-label.width - _labelGap, -label.height / 2)),
+        )
         ..dispose();
     }
-    for (final (i, y) in rows) {
-      if (i == 0) continue;
-      final label = gridLabel(i, step, labelSize);
-      final x = (origin.dx - label.width - _labelGap).clamp(
-        _labelGap,
-        size.width - label.width - _labelGap,
-      );
-      label.paint(canvas, Offset(x, y - label.height / 2));
-      label.dispose();
+  }
+
+  /// The point of a line inside [area] that is nearest to [wanted], which lies
+  /// on that line.
+  static Offset? _nearestInside(
+    Offset from,
+    Offset to,
+    Offset wanted,
+    Rect area,
+  ) {
+    final along = to - from;
+    var (start, end) = (0.0, 1.0);
+    for (final (at, by, low, high) in [
+      (from.dx, along.dx, area.left, area.right),
+      (from.dy, along.dy, area.top, area.bottom),
+    ]) {
+      if (by.abs() < 1e-9) {
+        if (at < low || at > high) return null;
+        continue;
+      }
+      start = math.max(start, math.min((low - at) / by, (high - at) / by));
+      end = math.min(end, math.max((low - at) / by, (high - at) / by));
     }
+    if (start > end) return null;
+    final offset = wanted - from;
+    final share =
+        (offset.dx * along.dx + offset.dy * along.dy) / along.distanceSquared;
+    return from + along * share.clamp(start, end);
   }
 
   @override

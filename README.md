@@ -31,7 +31,8 @@ An expression without `=` works too: `x^2` means `y = x^2`, and `x^2 + y^2` mean
 | Drag the graph | Move it in 2D, turn it in 3D |
 | Pinch | Zoom in or out |
 | Drag the slider on the right, in 3D | Move closer to the graph or further away |
-| Double tap the graph | Reset the view |
+| Twist with two fingers, in 2D | Turn the graph |
+| Tap the reset button, or double tap the graph | Return to the default view |
 | Tap a small drawing, or swipe the equation on a phone | Switch equation |
 | Tap the eye | Show or hide a graph |
 
