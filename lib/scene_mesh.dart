@@ -108,49 +108,8 @@ class SceneMesh {
     ..add(b);
 
   /// z = f(x, y)
-  void _addSurface(Equation equation) {
-    const points = Scene.cells + 1;
-    final values = _context.values;
-    final zoom = _context.zoom;
-    final x = variableIndex('x');
-    final y = variableIndex('y');
-    final first = vertexCount;
-    final heights = Float64List(points * points);
-    for (var j = 0; j < points; j++) {
-      for (var i = 0; i < points; i++) {
-        final atX = -Scene.extent + i * Scene.cell;
-        final atY = -Scene.extent + j * Scene.cell;
-        values[x] = atX / zoom;
-        values[y] = atY / zoom;
-        final height = equation.evaluate(values) * zoom;
-        heights[j * points + i] = height;
-        final isShown = height.isFinite && height.abs() <= _limit * 2;
-        _addVertex(atX, atY, isShown ? height : 0);
-      }
-    }
-    for (var j = 0; j < Scene.cells; j++) {
-      for (var i = 0; i < Scene.cells; i++) {
-        final a = j * points + i;
-        final (b, c, d) = (a + 1, a + points, a + points + 1);
-        final low = math.min(
-          math.min(heights[a], heights[b]),
-          math.min(heights[c], heights[d]),
-        );
-        final high = math.max(
-          math.max(heights[a], heights[b]),
-          math.max(heights[c], heights[d]),
-        );
-        // A jump this large within one cell is a break, as in tan(x).
-        final isShown =
-            low >= -_limit && high <= _limit && high - low <= _limit;
-        if (!isShown) continue;
-        _addTriangle(first + a, first + b, first + c);
-        _addTriangle(first + b, first + d, first + c);
-        if (i % Scene.cellsPerUnit == 0) _addLine(first + a, first + c);
-        if (j % Scene.cellsPerUnit == 0) _addLine(first + a, first + b);
-      }
-    }
-  }
+  void _addSurface(Equation equation) =>
+      _SurfaceBuilder(this, equation).build();
 
   /// A curve in x and y holds for every z, so in space it is an upright sheet.
   void _addCurve(Equation equation) {
@@ -429,7 +388,8 @@ class SceneMesh {
     } else if (equation.kind == EquationKind.surface) {
       double steepnessAt(int k) {
         final up = n[k * 3 + 2];
-        return up > 0 ? math.sqrt(1 / (up * up) - 1) : double.nan;
+        // An angle, so near-vertical spots do not use up all the colours.
+        return up > 0 ? math.acos(math.min(up, 1)) : double.nan;
       }
 
       // A fifth of the points is plenty to find the flattest and steepest.
@@ -462,6 +422,294 @@ class MeshContext {
   final double heightLimit;
 }
 
+/// Builds z = f(x, y) from a grid that is finer where the surface is steep, and
+/// cuts it exactly where it leaves the scene, is undefined or breaks.
+class _SurfaceBuilder {
+  _SurfaceBuilder(this._mesh, this._equation);
+
+  final SceneMesh _mesh;
+  final Equation _equation;
+
+  /// Grid positions along each axis, and which of them carry a mesh line.
+  Float64List _xs = _evenGrid;
+  Float64List _ys = _evenGrid;
+  Float64List _heights = Float64List(0);
+
+  /// Mesh point of each grid position, or -1 while it has none.
+  Int32List _points = Int32List(0);
+
+  /// Where the surface ends between two grid positions, by position and side.
+  final Map<int, _Corner> _ends = {};
+
+  /// Finer than this, more grid lines no longer show.
+  static const double _wantedRise = 0.5;
+  static const int _maxLines = 170;
+
+  /// Stands in for infinite heights, so that they can be cut off like others.
+  static const double _huge = 1e5;
+
+  static final Float64List _evenGrid = Float64List.fromList([
+    for (var i = 0; i <= Scene.cells; i++) -Scene.extent + i * Scene.cell,
+  ]);
+
+  late final Values _values = _mesh._context.values;
+  late final double _zoom = _mesh._context.zoom;
+  late final double _limit = _mesh._limit;
+  static final int _x = variableIndex('x');
+  static final int _y = variableIndex('y');
+
+  double _heightAt(double x, double y) {
+    _values[_x] = x / _zoom;
+    _values[_y] = y / _zoom;
+    final height = _equation.evaluate(_values) * _zoom;
+    return height.isNaN ? height : height.clamp(-_huge, _huge);
+  }
+
+  void _sample() {
+    _heights = Float64List(_xs.length * _ys.length);
+    for (var j = 0, k = 0; j < _ys.length; j++) {
+      for (var i = 0; i < _xs.length; i++, k++) {
+        _heights[k] = _heightAt(_xs[i], _ys[j]);
+      }
+    }
+  }
+
+  void build() {
+    _sample();
+    // The second pass finds detail that was hidden inside one large cell.
+    for (var pass = 0; pass < 2; pass++) {
+      final width = _xs.length;
+      final xs = _refined(_xs, _ys.length, (line, across) {
+        return _riseBetween(across * width + line, across * width + line + 1);
+      });
+      final ys = _refined(_ys, width, (line, across) {
+        return _riseBetween(line * width + across, (line + 1) * width + across);
+      });
+      if (xs.length == _xs.length && ys.length == _ys.length) break;
+      _xs = xs;
+      _ys = ys;
+      _sample();
+    }
+
+    _points = Int32List(_heights.length)..fillRange(0, _heights.length, -1);
+    for (var j = 0; j < _ys.length - 1; j++) {
+      for (var i = 0; i < _xs.length - 1; i++) {
+        _addCell(i, j);
+      }
+    }
+  }
+
+  /// How far the surface rises between two grid positions, within the scene.
+  double _riseBetween(int from, int to) {
+    final a = _heights[from];
+    final b = _heights[to];
+    if (a.isNaN || b.isNaN) return a.isNaN && b.isNaN ? 0 : _wantedRise * 2;
+    return (a.clamp(-_limit, _limit) - b.clamp(-_limit, _limit)).abs();
+  }
+
+  /// Splits the gaps between [lines] in which the surface rises a lot.
+  static Float64List _refined(
+    Float64List lines,
+    int across,
+    double Function(int line, int across) riseAt,
+  ) {
+    final parts = Int32List(lines.length - 1);
+    var total = 0;
+    for (var line = 0; line < parts.length; line++) {
+      var rise = 0.0;
+      for (var k = 0; k < across; k++) {
+        rise = math.max(rise, riseAt(line, k));
+      }
+      final isSplittable = lines[line + 1] - lines[line] > 1e-3;
+      parts[line] = isSplittable ? (rise / _wantedRise).ceil().clamp(1, 16) : 1;
+      total += parts[line];
+    }
+    // Share out the lines when every part of the surface is steep.
+    final spare = _maxLines - parts.length;
+    final wanted = total - parts.length;
+    if (wanted > spare) {
+      final share = math.max(0, spare) / wanted;
+      for (var line = 0; line < parts.length; line++) {
+        parts[line] = 1 + ((parts[line] - 1) * share).floor();
+      }
+    }
+    return Float64List.fromList([
+      for (var line = 0; line < parts.length; line++)
+        for (var part = 0; part < parts[line]; part++)
+          lines[line] + (lines[line + 1] - lines[line]) * part / parts[line],
+      lines.last,
+    ]);
+  }
+
+  int _point(int k) {
+    if (_points[k] < 0) {
+      final width = _xs.length;
+      _points[k] = _mesh._addVertex(
+        _xs[k % width],
+        _ys[k ~/ width],
+        _heights[k],
+      );
+    }
+    return _points[k];
+  }
+
+  /// Mesh lines run along whole scene units.
+  static bool _hasLine(double at) => at == at.roundToDouble();
+
+  void _addCell(int i, int j) {
+    final a = j * _xs.length + i;
+    // Around the cell, counterclockwise from above.
+    final corners = [a, a + 1, a + _xs.length + 1, a + _xs.length];
+    var low = double.infinity;
+    var high = double.negativeInfinity;
+    var defined = 0;
+    for (final corner in corners) {
+      final height = _heights[corner];
+      if (height.isNaN) continue;
+      defined++;
+      if (height < low) low = height;
+      if (height > high) high = height;
+    }
+    if (defined == 0 || low > _limit || high < -_limit) return;
+
+    if (defined == 4 && low >= -_limit && high <= _limit && high - low < 2) {
+      final [p, q, r, s] = [for (final corner in corners) _point(corner)];
+      _mesh
+        .._addTriangle(p, q, s)
+        .._addTriangle(q, r, s);
+      if (_hasLine(_xs[i])) _mesh._addLine(p, s);
+      if (_hasLine(_ys[j])) _mesh._addLine(p, q);
+      return;
+    }
+
+    // Corners belong together when the surface runs on between them.
+    final group = [0, 1, 2, 3];
+    for (var side = 0; side < 4; side++) {
+      final next = (side + 1) % 4;
+      if (!_isJoined(corners[side], corners[next])) continue;
+      final (from, to) = (group[next], group[side]);
+      for (var n = 0; n < 4; n++) {
+        if (group[n] == from) group[n] = to;
+      }
+    }
+    for (var id = 0; id < 4; id++) {
+      final outline = <_Corner>[];
+      for (var n = 0; n < 4; n++) {
+        final next = (n + 1) % 4;
+        final (here, there) = (corners[n], corners[next]);
+        final isIn = group[n] == id && !_heights[here].isNaN;
+        final isNextIn = group[next] == id && !_heights[there].isNaN;
+        if (isIn) outline.add(_cornerAt(here));
+        if (isIn && !isNextIn) outline.add(_endBetween(here, there));
+        if (!isIn && isNextIn) outline.add(_endBetween(there, here));
+      }
+      if (outline.length >= 3) _addOutline(outline, _xs[i], _ys[j]);
+    }
+  }
+
+  _Corner _cornerAt(int k) => _Corner(
+    _xs[k % _xs.length],
+    _ys[k ~/ _xs.length],
+    _heights[k],
+    gridIndex: k,
+  );
+
+  /// False when the surface is undefined or jumps between two positions.
+  bool _isJoined(int from, int to) {
+    final (a, b) = (_heights[from], _heights[to]);
+    if (a.isNaN || b.isNaN) return false;
+    if ((a - b).abs() < 2) return true;
+    // Halving the gap shrinks the rise of a slope, but not that of a jump.
+    final end = _endBetween(from, to);
+    final other = _endBetween(to, from);
+    return (end.z - other.z).abs() < (a - b).abs() / 4;
+  }
+
+  /// The last point that still belongs to [from], on the way to [to].
+  _Corner _endBetween(int from, int to) =>
+      _ends.putIfAbsent(from * _heights.length + to, () {
+        final width = _xs.length;
+        var (x, y, z) = (_xs[from % width], _ys[from ~/ width], _heights[from]);
+        var (farX, farY, farZ) = (
+          _xs[to % width],
+          _ys[to ~/ width],
+          _heights[to],
+        );
+        for (var step = 0; step < 14; step++) {
+          final middleX = (x + farX) / 2;
+          final middleY = (y + farY) / 2;
+          final middle = _heightAt(middleX, middleY);
+          final isNear =
+              !middle.isNaN &&
+              (farZ.isNaN || (middle - z).abs() <= (middle - farZ).abs());
+          if (isNear) {
+            (x, y, z) = (middleX, middleY, middle);
+          } else {
+            (farX, farY, farZ) = (middleX, middleY, middle);
+          }
+        }
+        return _Corner(x, y, z);
+      });
+
+  void _addOutline(List<_Corner> outline, double left, double bottom) {
+    final shown = _cut(_cut(outline, _limit, 1), _limit, -1);
+    if (shown.length < 3) return;
+    final points = [for (final corner in shown) _pointOf(corner)];
+    for (var n = 1; n + 1 < points.length; n++) {
+      _mesh._addTriangle(points[0], points[n], points[n + 1]);
+    }
+    for (var n = 0; n < shown.length; n++) {
+      final next = (n + 1) % shown.length;
+      final (a, b) = (shown[n], shown[next]);
+      final isOnLine =
+          a.x == left && b.x == left && _hasLine(left) ||
+          a.y == bottom && b.y == bottom && _hasLine(bottom);
+      if (isOnLine) _mesh._addLine(points[n], points[next]);
+    }
+  }
+
+  int _pointOf(_Corner corner) => corner.gridIndex >= 0
+      ? _point(corner.gridIndex)
+      : corner.point ??= _mesh._addVertex(corner.x, corner.y, corner.z);
+
+  /// Cuts off what is above [limit], or below -limit when [sign] is -1.
+  static List<_Corner> _cut(List<_Corner> outline, double limit, int sign) {
+    if (outline.every((corner) => corner.z * sign <= limit)) return outline;
+    final result = <_Corner>[];
+    for (var n = 0; n < outline.length; n++) {
+      final a = outline[n];
+      final b = outline[(n + 1) % outline.length];
+      final isIn = a.z * sign <= limit;
+      if (isIn) result.add(a);
+      if (isIn == b.z * sign <= limit) continue;
+      final share = (limit * sign - a.z) / (b.z - a.z);
+      result.add(
+        _Corner(
+          a.x + (b.x - a.x) * share,
+          a.y + (b.y - a.y) * share,
+          limit * sign,
+        ),
+      );
+    }
+    return result;
+  }
+}
+
+/// A corner of a piece of surface.
+class _Corner {
+  _Corner(this.x, this.y, this.z, {this.gridIndex = -1});
+
+  final double x;
+  final double y;
+  final double z;
+
+  /// Position in the grid, or -1 for a corner made by cutting.
+  final int gridIndex;
+
+  /// Mesh point of a corner that is not in the grid, once it has one.
+  int? point;
+}
+
 /// Builds an upright sheet from the segments of a curve.
 class _Sheet {
   _Sheet(this._mesh);
@@ -472,8 +720,9 @@ class _Sheet {
   final Map<(int, int), int> _columns = {};
   int _count = 0;
 
-  /// An even number, so that one row of points lies at z = 0.
-  late final int _rows = _mesh._limit.ceil() * 2;
+  /// About half a unit each, which keeps crossings with other graphs clean. An
+  /// even number, so that one row of points lies at z = 0.
+  late final int _rows = _mesh._limit.ceil() * 4;
 
   /// Sheets are tall, so they let through what is behind them.
   static const double _opacity = 0.45;
@@ -488,8 +737,8 @@ class _Sheet {
     for (var row = 0; row < _rows; row++) {
       _mesh
         .._addTriangle(a + row, b + row, a + row + 1)
-        .._addTriangle(b + row, b + row + 1, a + row + 1)
-        .._addLine(a + row, b + row);
+        .._addTriangle(b + row, b + row + 1, a + row + 1);
+      if (row.isEven) _mesh._addLine(a + row, b + row);
       if (_count % 8 == 0) _mesh._addLine(a + row, a + row + 1);
     }
     _mesh._curves

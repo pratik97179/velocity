@@ -170,15 +170,31 @@ class _GraphStageState extends State<GraphStage> {
 
   void _moveCamera(Offset turn, double zoom) {
     final camera = _camera.value;
-    _camera.value = Camera(
-      yaw: camera.yaw - turn.dx * 0.008,
-      pitch: (camera.pitch + turn.dy * 0.006).clamp(
-        Camera.minPitch,
-        Camera.maxPitch,
+    _setCamera(
+      camera.copyWith(
+        yaw: camera.yaw - turn.dx * 0.008,
+        pitch: camera.pitch + turn.dy * 0.006,
+        zoom: zoom,
       ),
-      zoom: zoom.clamp(Camera.minZoom, Camera.maxZoom),
     );
-    _solidZoom.value = _camera.value.zoom;
+  }
+
+  void _setCamera(Camera camera) {
+    _camera.value = camera;
+    _solidZoom.value = camera.zoom;
+    _fitScene();
+  }
+
+  /// Makes the scene as tall as the screen, seen from where the camera is.
+  void _fitScene() {
+    final halfHeight = Projection.halfHeight(
+      widget.stage,
+      _camera.value.distance,
+    );
+    _scene.fit(
+      heightLimit: (halfHeight * 1.2).clamp(5.0, 16.0),
+      floorHeight: -halfHeight.clamp(4.0, 14.0),
+    );
   }
 
   /// Zooms while keeping the grabbed point under the fingers.
@@ -211,8 +227,7 @@ class _GraphStageState extends State<GraphStage> {
     if (_isFlat) {
       _view.value = const PlaneView();
     } else {
-      _camera.value = const Camera();
-      _solidZoom.value = _camera.value.zoom;
+      _setCamera(const Camera());
     }
   }
 
@@ -221,11 +236,7 @@ class _GraphStageState extends State<GraphStage> {
     return LayoutBuilder(
       builder: (context, constraints) {
         _size = constraints.biggest;
-        final halfHeight = Projection.halfHeight(widget.stage);
-        _scene.fit(
-          heightLimit: (halfHeight * 1.2).clamp(4.0, 12.0),
-          floorHeight: -halfHeight.clamp(3.0, 10.0),
-        );
+        _fitScene();
         return Stack(
           fit: StackFit.expand,
           children: [
@@ -283,6 +294,19 @@ class _GraphStageState extends State<GraphStage> {
                 ],
               ),
             ),
+            if (!_isFlat)
+              Positioned(
+                right: 6,
+                top: widget.stage.top,
+                height: widget.stage.height,
+                child: Center(
+                  child: _DistanceSlider(
+                    camera: _camera,
+                    length: math.min(widget.stage.height * 0.6, 260),
+                    onChanged: _setCamera,
+                  ),
+                ),
+              ),
           ],
         );
       },
@@ -354,4 +378,51 @@ class _GraphStageState extends State<GraphStage> {
 String formatNumber(double value) {
   final text = value.toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '');
   return text == '-0' ? '0' : text;
+}
+
+/// Moves the camera closer to the 3D scene (up) or further away (down).
+class _DistanceSlider extends StatelessWidget {
+  const _DistanceSlider({
+    required this.camera,
+    required this.length,
+    required this.onChanged,
+  });
+
+  final ValueNotifier<Camera> camera;
+  final double length;
+  final ValueChanged<Camera> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder(
+      valueListenable: camera,
+      builder: (context, value, _) => Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.zoom_in_rounded, size: 20, color: Palette.ink),
+          SizedBox(
+            height: length,
+            width: 44,
+            child: RotatedBox(
+              quarterTurns: 3,
+              child: Slider(
+                // Equal steps along the slider change the size equally.
+                min: -math.log(Camera.maxDistance),
+                max: -math.log(Camera.minDistance),
+                value: -math.log(value.distance),
+                onChanged: (position) =>
+                    onChanged(value.copyWith(distance: math.exp(-position))),
+                activeColor: Palette.soft,
+                inactiveColor: Palette.soft,
+                thumbColor: Palette.ink,
+                semanticFormatterCallback: (position) =>
+                    'Distance ${math.exp(-position).round()}',
+              ),
+            ),
+          ),
+          const Icon(Icons.zoom_out_rounded, size: 20, color: Palette.ink),
+        ],
+      ),
+    );
+  }
 }

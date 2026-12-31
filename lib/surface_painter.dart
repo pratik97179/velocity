@@ -13,7 +13,16 @@ import 'surface_scene.dart';
 
 /// Where the 3D scene is seen from.
 class Camera {
-  const Camera({this.yaw = -1.9, this.pitch = 0.6, this.zoom = 1});
+  const Camera({
+    this.yaw = -1.9,
+    this.pitch = 0.6,
+    this.zoom = 1,
+    this.distance = defaultDistance,
+  });
+
+  static const double defaultDistance = 25;
+  static const double minDistance = 8;
+  static const double maxDistance = 60;
 
   static const double minPitch = 0.04;
   static const double maxPitch = 1.45;
@@ -26,12 +35,28 @@ class Camera {
   /// Scene units per graph unit. The scene keeps its size, so zooming out shows
   /// more of the graph instead of a smaller one.
   final double zoom;
+
+  /// How far away the camera is, in scene units.
+  final double distance;
+
+  Camera copyWith({
+    double? yaw,
+    double? pitch,
+    double? zoom,
+    double? distance,
+  }) => Camera(
+    yaw: yaw ?? this.yaw,
+    pitch: (pitch ?? this.pitch).clamp(minPitch, maxPitch),
+    zoom: (zoom ?? this.zoom).clamp(minZoom, maxZoom),
+    distance: (distance ?? this.distance).clamp(minDistance, maxDistance),
+  );
 }
 
 /// Projects scene points onto the canvas.
 class Projection {
   Projection(Camera camera, Rect stage)
     : _centre = stage.center,
+      _distance = camera.distance,
       _scale = _scaleFor(stage) {
     final cosYaw = math.cos(camera.yaw);
     final sinYaw = math.sin(camera.yaw);
@@ -42,15 +67,18 @@ class Projection {
     _up = (x: -cosYaw * sinPitch, y: -sinYaw * sinPitch, z: cosPitch);
   }
 
-  static const double _distance = 25;
+  final double _distance;
+
+  /// Closer than this, points are too near or behind the camera.
+  static const double nearest = 1;
 
   /// On tall screens the scene runs past the sides, which uses the height.
   static double _scaleFor(Rect stage) =>
       1.6 * math.min(stage.width * 1.55, stage.height * 1.05);
 
   /// Scene units from the middle of the [stage] to its top, seen from the side.
-  static double halfHeight(Rect stage) =>
-      stage.height / 2 / (_scaleFor(stage) / _distance);
+  static double halfHeight(Rect stage, double distance) =>
+      stage.height / 2 / (_scaleFor(stage) / distance);
 
   final Offset _centre;
   final double _scale;
@@ -237,10 +265,12 @@ class SurfacePainter extends CustomPainter {
     final light = scene.light;
     final positions = Float32List(count * count * 2);
     final colors = Int32List(count * count);
+    final depths = Float32List(count * count);
     for (var k = 0; k < count * count; k++) {
       final x = Scene.floorCoordinate(k % count);
       final y = Scene.floorCoordinate(k ~/ count);
       final point = projection.project(x, y, scene.floorHeight);
+      depths[k] = projection.depth(x, y, scene.floorHeight);
       positions[k * 2] = point.dx;
       positions[k * 2 + 1] = point.dy;
 
@@ -268,6 +298,10 @@ class SurfacePainter extends CustomPainter {
     for (var j = 0; j < Scene.floorCells; j++) {
       for (var i = 0; i < Scene.floorCells; i++) {
         final k = j * count + i;
+        final corners = [k, k + 1, k + count, k + count + 1];
+        if (corners.any((corner) => depths[corner] < Projection.nearest)) {
+          continue;
+        }
         for (final corner in [
           k,
           k + 1,
@@ -308,6 +342,12 @@ class SurfacePainter extends CustomPainter {
           (from + 1) * spacing,
         );
         final floor = scene.floorHeight;
+        if (projection.depth(a, b, floor) < Projection.nearest ||
+            projection.depth(a, c, floor) < Projection.nearest ||
+            projection.depth(b, a, floor) < Projection.nearest ||
+            projection.depth(c, a, floor) < Projection.nearest) {
+          continue;
+        }
         for (final (start, end) in [
           (projection.project(a, b, floor), projection.project(a, c, floor)),
           (projection.project(b, a, floor), projection.project(c, a, floor)),
@@ -345,7 +385,7 @@ class SurfacePainter extends CustomPainter {
         var t = 0.0;
         while (t < limit.abs()) {
           final next = at((t + step) * direction);
-          if (depth(next) < 5 || !area.contains(project(next))) break;
+          if (depth(next) < 2 || !area.contains(project(next))) break;
           t += step;
         }
         return t * direction;
@@ -459,8 +499,8 @@ class SurfacePainter extends CustomPainter {
 
     // Sort by depth with buckets, which is much faster than comparing.
     const buckets = 4096;
-    const nearest = 1.0;
-    const farthest = 60.0;
+    const nearest = Projection.nearest;
+    final farthest = camera.value.distance + 30;
     final bucketOf = Uint16List(itemCount);
     final starts = Int32List(buckets + 1);
     void place(int item, double depth) {
@@ -509,6 +549,7 @@ class SurfacePainter extends CustomPainter {
     labels.sort((a, b) => b.depth.compareTo(a.depth));
     var nextLabel = 0;
 
+    bool isTooNear(int k) => depths[k] < nearest;
     bool isOffScreen(double a, double b, double limit) =>
         a < 0 && b < 0 || a > limit && b > limit;
 
@@ -538,6 +579,7 @@ class SurfacePainter extends CustomPainter {
         final i = (item - firstCurve) * 2;
         final (a, b) = (curves[i], curves[i + 1]);
         if (positions[a * 3] > sweep || positions[b * 3] > sweep) continue;
+        if (isTooNear(a) || isTooNear(b)) continue;
         // Solid, except where the whole scene fades out.
         final alpha = math.min(255, (front[a] >>> 24) * 2.2).round();
         final color = alpha << 24 | (front[a] & 0xFFFFFF);
@@ -552,6 +594,7 @@ class SurfacePainter extends CustomPainter {
             isOffScreen(ys[a], ys[b], size.height)) {
           continue;
         }
+        if (isTooNear(a) || isTooNear(b)) continue;
         final alpha = ((front[a] >>> 24) * meshLineOpacity).round();
         if (alpha == 0) continue;
         triangles.addLine(xs[a], ys[a], xs[b], ys[b], alpha << 24, 1.2);
@@ -582,6 +625,7 @@ class SurfacePainter extends CustomPainter {
         continue;
       }
       if ((front[a] | front[b] | front[c]) >>> 24 == 0) continue;
+      if (isTooNear(a) || isTooNear(b) || isTooNear(c)) continue;
       final cross = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
       // Canvas y grows downward, so the front of a triangle turns negative.
       final colors = cross < 0 ? front : back;
