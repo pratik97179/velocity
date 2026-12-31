@@ -1,0 +1,193 @@
+import 'package:flutter/material.dart';
+
+import 'cards.dart';
+import 'equation.dart';
+import 'equation_strip.dart';
+import 'graph_model.dart';
+import 'graph_stage.dart';
+import 'palette.dart';
+
+class GraphScreen extends StatefulWidget {
+  const GraphScreen({super.key});
+
+  @override
+  State<GraphScreen> createState() => _GraphScreenState();
+}
+
+class _GraphScreenState extends State<GraphScreen>
+    with SingleTickerProviderStateMixin {
+  static const double _margin = 12;
+  static const double _gap = 8;
+  static const double _narrowWidth = 760;
+
+  final GraphModel _model = GraphModel();
+  late final AnimationController _animation = AnimationController(
+    vsync: this,
+    value: 1,
+  );
+  GraphSpace _space = GraphSpace.flat;
+  bool _isMoving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _model.addListener(_onModelChanged);
+    _animation.addStatusListener((_) => setState(() {}));
+  }
+
+  @override
+  void dispose() {
+    _model.dispose();
+    _animation.dispose();
+    super.dispose();
+  }
+
+  void _onModelChanged() {
+    // Switching between 2D and 3D shows the finished graph.
+    if (_model.space != _space) {
+      _space = _model.space;
+      _animation.value = 1;
+    }
+  }
+
+  void _togglePlay() {
+    if (_animation.isAnimating) {
+      // Stopping does not report a status change, so the button needs a rebuild.
+      setState(_animation.stop);
+      return;
+    }
+    _animation
+      ..duration = Duration(seconds: _model.seconds)
+      // Resume where it paused, or restart if the drawing is complete.
+      ..forward(from: _animation.value >= 1 ? 0 : null);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final media = MediaQuery.of(context);
+    final textStyle = TextStyle(
+      fontFamily: 'Console',
+      fontSize: sharpFontSize(18, media.devicePixelRatio),
+      height: 4 / 3,
+      color: Palette.ink,
+    );
+    return Scaffold(
+      backgroundColor: Palette.ground,
+      // Only the cards make room for the keyboard. The graph stays put.
+      resizeToAvoidBottomInset: false,
+      body: DefaultTextStyle(
+        style: textStyle,
+        child: ListenableBuilder(
+          listenable: _model,
+          builder: (context, _) => LayoutBuilder(
+            builder: (context, constraints) => _buildContent(
+              constraints.biggest,
+              media,
+              sharpFontSize(12, media.devicePixelRatio),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildContent(Size size, MediaQueryData media, double labelSize) {
+    final isNarrow = size.width < _narrowWidth;
+    const card = GraphCard.defaultHeight;
+    final top = media.padding.top + _margin;
+    final bottom = media.padding.bottom + _margin;
+    final stage = Rect.fromLTRB(
+      0,
+      top + card + _gap,
+      size.width,
+      // Room for the equations and one slider above them.
+      size.height - bottom - 2 * (card + _gap) - EquationColumn.sliderExtent,
+    );
+    return Stack(
+      children: [
+        Positioned.fill(
+          child: GraphStage(
+            model: _model,
+            progress: _animation,
+            stage: stage,
+            labelSize: labelSize,
+            onMovingChanged: (value) => setState(() => _isMoving = value),
+          ),
+        ),
+        // The cards step back while the graph is being moved.
+        Positioned.fill(
+          child: AnimatedOpacity(
+            opacity: _isMoving ? 0.15 : 1,
+            duration: const Duration(milliseconds: 200),
+            child: Stack(
+              children: [
+                if (_model.options.contains(GraphOption.colour))
+                  Positioned(
+                    left: _margin + 4,
+                    top: top,
+                    height: card,
+                    child: IgnorePointer(
+                      child: Center(
+                        child: ColourLegend(
+                          space: _model.space,
+                          barWidth: isNarrow ? 24 : 56,
+                        ),
+                      ),
+                    ),
+                  ),
+                Positioned(
+                  right: _margin,
+                  top: top,
+                  child: ViewCard(
+                    model: _model,
+                    narrowTime: isNarrow ? _buildTime() : null,
+                  ),
+                ),
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: media.viewInsets.bottom > 0
+                      ? media.viewInsets.bottom + _gap
+                      : bottom,
+                  child: _buildDock(
+                    isNarrow,
+                    isTyping: media.viewInsets.bottom > 0,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildTime() => DrawingTime(model: _model, animation: _animation);
+
+  Widget _buildDock(bool isNarrow, {required bool isTyping}) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      spacing: _gap,
+      children: [
+        EquationStrip(model: _model, isPaged: isNarrow, margin: _margin),
+        // The keyboard needs the room.
+        if (!isTyping)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: _margin),
+            child: Row(
+              spacing: _gap,
+              children: [
+                PlayerControls(
+                  time: isNarrow ? null : _buildTime(),
+                  animation: _animation,
+                  onToggle: _togglePlay,
+                  onSeek: (value) => _animation.value = value,
+                ),
+                Expanded(child: EquationPicker(model: _model)),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+}
