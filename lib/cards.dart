@@ -608,14 +608,21 @@ class AddButton extends StatelessWidget {
 }
 
 /// Switches between 2D and 3D and chooses what the graph shows.
-class ViewCard extends StatelessWidget {
-  const ViewCard({super.key, required this.model, this.narrowTime});
+class ViewControls extends StatelessWidget {
+  const ViewControls({
+    super.key,
+    required this.model,
+    required this.isNarrow,
+    this.time,
+  });
 
   final GraphModel model;
 
-  /// On narrow screens the options move into a menu, together with the drawing
-  /// time. Null on wide screens.
-  final Widget? narrowTime;
+  /// On narrow screens the options move into a menu.
+  final bool isNarrow;
+
+  /// The drawing time, shown in that menu.
+  final Widget? time;
 
   static const Map<GraphOption, (IconData, String)> _labels = {
     GraphOption.colour: (Icons.palette_outlined, 'colour'),
@@ -676,25 +683,22 @@ class ViewCard extends StatelessWidget {
         ],
       ),
     );
-    return GraphCard(
-      padding: const EdgeInsets.symmetric(horizontal: 8),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        spacing: 4,
-        children: [
-          if (narrowTime case final time?)
-            _OptionsMenu(
-              model: model,
-              options: _available,
-              labels: _labels,
-              time: time,
-            )
-          else
-            ...options,
-          const SizedBox(width: 2),
-          spaces,
-        ],
-      ),
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      spacing: 4,
+      children: [
+        if (isNarrow)
+          _OptionsMenu(
+            model: model,
+            options: _available,
+            labels: _labels,
+            time: time,
+          )
+        else
+          ...options,
+        const SizedBox(width: 2),
+        spaces,
+      ],
     );
   }
 }
@@ -711,7 +715,7 @@ class _OptionsMenu extends StatelessWidget {
   final GraphModel model;
   final List<GraphOption> options;
   final Map<GraphOption, (IconData, String)> labels;
-  final Widget time;
+  final Widget? time;
 
   @override
   Widget build(BuildContext context) {
@@ -743,7 +747,7 @@ class _OptionsMenu extends StatelessWidget {
                     isOn: model.options.contains(option),
                     onTap: () => model.toggleOption(option),
                   ),
-                Center(child: time),
+                if (time != null) Center(child: time),
               ],
             ),
           ),

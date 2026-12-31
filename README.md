@@ -1,8 +1,8 @@
 # Velocity
 
-A graphing app, built with Flutter, that shows how a curve is drawn and how fast.
+A graphing app, built with Flutter, for 2D curves and 3D surfaces.
 
-Type an equation and Velocity traces it in 2D or 3D, coloured by speed, so you can see where it speeds up and slows down.
+Type an equation and Velocity draws it, coloured by speed, so you can see where a curve speeds up and slows down.
 
 ## Features
 
@@ -11,14 +11,11 @@ Type an equation and Velocity traces it in 2D or 3D, coloured by speed, so you c
 - **Speed colours:** blue is slowest, then green, yellow and red for fastest. Surfaces use the same colours for steepness.
 - **Sliders for letters:** any free letter, such as `a` in `y = a cos(x)`, gets its own slider.
 - **Handles:** drag a point on the graph to change a letter directly.
-- **Animated drawing:** play, pause or drag through the drawing, over 1 to 10 seconds.
 
 ## Controls
 
 | Action | Result |
 |---|---|
-| Tap the ring | Play or pause |
-| Drag around the ring | Move through the drawing |
 | Drag the graph | Move it in 2D, turn it in 3D |
 | Pinch | Zoom in or out |
 | Double tap the graph | Reset the view |

@@ -131,31 +131,33 @@ class EquationPicker extends StatelessWidget {
       spacing: 3,
       runSpacing: 3,
       children: [
-        for (final item in model.items)
-          Semantics(
-            button: true,
-            selected: item == model.selected,
-            label: item.source,
-            child: GestureDetector(
-              onTap: () => model.select(item),
-              child: Container(
-                padding: const EdgeInsets.all(2),
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(
-                    width: 2,
-                    color: item == model.selected
-                        ? Palette.ink
-                        : Colors.transparent,
+        // One equation needs no switching.
+        if (model.items.length > 1)
+          for (final item in model.items)
+            Semantics(
+              button: true,
+              selected: item == model.selected,
+              label: item.source,
+              child: GestureDetector(
+                onTap: () => model.select(item),
+                child: Container(
+                  padding: const EdgeInsets.all(2),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      width: 2,
+                      color: item == model.selected
+                          ? Palette.ink
+                          : Colors.transparent,
+                    ),
                   ),
-                ),
-                child: Opacity(
-                  opacity: item.isVisible ? 1 : 0.4,
-                  child: EquationThumbnail(model: model, item: item),
+                  child: Opacity(
+                    opacity: item.isVisible ? 1 : 0.4,
+                    child: EquationThumbnail(model: model, item: item),
+                  ),
                 ),
               ),
             ),
-          ),
         Padding(
           padding: const EdgeInsets.all(2),
           child: AddButton(model: model),

@@ -18,7 +18,12 @@ class _GraphScreenState extends State<GraphScreen>
     with SingleTickerProviderStateMixin {
   static const double _margin = 12;
   static const double _gap = 8;
+  static const double _topBarHeight = 48;
   static const double _narrowWidth = 760;
+
+  /// Graphs are static for now. This brings back the controls that draw them
+  /// step by step.
+  static const bool _hasAnimation = false;
 
   final GraphModel _model = GraphModel();
   late final AnimationController _animation = AnimationController(
@@ -98,7 +103,7 @@ class _GraphScreenState extends State<GraphScreen>
     final bottom = media.padding.bottom + _margin;
     final stage = Rect.fromLTRB(
       0,
-      top + card + _gap,
+      top + _topBarHeight + _gap,
       size.width,
       // Room for the equations and one slider above them.
       size.height - bottom - 2 * (card + _gap) - EquationColumn.sliderExtent,
@@ -125,7 +130,7 @@ class _GraphScreenState extends State<GraphScreen>
                   Positioned(
                     left: _margin + 4,
                     top: top,
-                    height: card,
+                    height: _topBarHeight,
                     child: IgnorePointer(
                       child: Center(
                         child: ColourLegend(
@@ -138,9 +143,10 @@ class _GraphScreenState extends State<GraphScreen>
                 Positioned(
                   right: _margin,
                   top: top,
-                  child: ViewCard(
+                  child: ViewControls(
                     model: _model,
-                    narrowTime: isNarrow ? _buildTime() : null,
+                    isNarrow: isNarrow,
+                    time: _hasAnimation ? _buildTime() : null,
                   ),
                 ),
                 Positioned(
@@ -177,12 +183,13 @@ class _GraphScreenState extends State<GraphScreen>
             child: Row(
               spacing: _gap,
               children: [
-                PlayerControls(
-                  time: isNarrow ? null : _buildTime(),
-                  animation: _animation,
-                  onToggle: _togglePlay,
-                  onSeek: (value) => _animation.value = value,
-                ),
+                if (_hasAnimation)
+                  PlayerControls(
+                    time: isNarrow ? null : _buildTime(),
+                    animation: _animation,
+                    onToggle: _togglePlay,
+                    onSeek: (value) => _animation.value = value,
+                  ),
                 Expanded(child: EquationPicker(model: _model)),
               ],
             ),

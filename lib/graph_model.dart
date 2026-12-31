@@ -42,14 +42,6 @@ class Parameter {
 /// because they change every frame.
 class GraphModel extends ChangeNotifier {
   GraphModel() {
-    parameters['a'] = Parameter()
-      ..value = 1.6
-      ..min = -5
-      ..max = 5;
-    parameters['k'] = Parameter()
-      ..value = 3
-      ..min = 1
-      ..max = 8;
     _items.forEach((space, items) {
       for (final item in items) {
         item._parse(space);
@@ -63,15 +55,8 @@ class GraphModel extends ChangeNotifier {
   static const double maxTurns = 6;
 
   final Map<GraphSpace, List<PlotItem>> _items = {
-    GraphSpace.flat: [
-      PlotItem('y = a cos(x)'),
-      PlotItem('r = 3cos(kθ)'),
-      PlotItem('x^2 + y^2 = 16', isVisible: false),
-    ],
-    GraphSpace.solid: [
-      PlotItem('z = a sin(x) cos(y)'),
-      PlotItem('z = (x^2 - y^2)/8', isVisible: false),
-    ],
+    GraphSpace.flat: [PlotItem('y = x')],
+    GraphSpace.solid: [PlotItem('z = sin(x) cos(y)')],
   };
 
   final Map<String, Parameter> parameters = {};
