@@ -15,13 +15,6 @@ abstract final class Scene {
   static const double cell = 0.25;
   static const int cells = 80;
   static const int cellsPerUnit = 4;
-
-  static const double floorExtent = 16;
-  static const int floorCells = 60;
-  static const int floorPoints = floorCells + 1;
-
-  static double floorCoordinate(int index) =>
-      -floorExtent + index * 2 * floorExtent / floorCells;
 }
 
 /// Everything drawn in 3D, as triangles that share their corner points.

@@ -215,7 +215,7 @@ class _Triangles {
 typedef _AxisLine = ({Offset from, Offset to, double width, double depth});
 typedef _AxisLabel = ({TextPainter text, Offset at, double depth});
 
-/// Draws the lit floor, the axes and every visible equation.
+/// Draws the axes and every visible equation.
 ///
 /// There is no depth buffer, so everything is drawn from far to near.
 class SurfacePainter extends CustomPainter {
@@ -253,116 +253,8 @@ class SurfacePainter extends CustomPainter {
     // Bring the scene up to date before any part of it is drawn.
     final mesh = scene.mesh;
     final projection = Projection(camera.value, stage);
-    _paintFloor(canvas, projection);
     final (lines, labels) = _buildAxes(projection);
     _paintGraphs(canvas, size, projection, mesh, lines, labels);
-  }
-
-  void _paintFloor(Canvas canvas, Projection projection) {
-    const count = Scene.floorPoints;
-    final hasShadow = model.options.contains(GraphOption.shadow);
-    final sweep = _sweep;
-    final light = scene.light;
-    final positions = Float32List(count * count * 2);
-    final colors = Int32List(count * count);
-    final depths = Float32List(count * count);
-    for (var k = 0; k < count * count; k++) {
-      final x = Scene.floorCoordinate(k % count);
-      final y = Scene.floorCoordinate(k ~/ count);
-      final point = projection.project(x, y, scene.floorHeight);
-      depths[k] = projection.depth(x, y, scene.floorHeight);
-      positions[k * 2] = point.dx;
-      positions[k * 2 + 1] = point.dy;
-
-      // Shadows arrive with the part of the graph that casts them.
-      final reveal = hasShadow
-          ? ((sweep - x + 0.6) / 1.2).clamp(0.0, 1.0)
-          : 0.0;
-      final sun = 1 + (light.floorSun[k] - 1) * reveal;
-      final sky = 1 + (light.floorSky[k] - 1) * reveal;
-      final fade = _floorFade(x, y);
-      int channel(double base, double skyTint, double sunTint, double ground) {
-        final lit = base * (skyTint * sky + sunTint * sun);
-        return ((lit * fade + ground * (1 - fade)).clamp(0.0, 1.0) * 255)
-            .round();
-      }
-
-      colors[k] =
-          0xFF000000 |
-          channel(0.38, 0.42, 0.84, Palette.ground.r) << 16 |
-          channel(0.42, 0.45, 0.80, Palette.ground.g) << 8 |
-          channel(0.52, 0.52, 0.74, Palette.ground.b);
-    }
-    final indices = Uint16List(Scene.floorCells * Scene.floorCells * 6);
-    var n = 0;
-    for (var j = 0; j < Scene.floorCells; j++) {
-      for (var i = 0; i < Scene.floorCells; i++) {
-        final k = j * count + i;
-        final corners = [k, k + 1, k + count, k + count + 1];
-        if (corners.any((corner) => depths[corner] < Projection.nearest)) {
-          continue;
-        }
-        for (final corner in [
-          k,
-          k + 1,
-          k + count,
-          k + 1,
-          k + count + 1,
-          k + count,
-        ]) {
-          indices[n++] = corner;
-        }
-      }
-    }
-    final vertices = ui.Vertices.raw(
-      ui.VertexMode.triangles,
-      positions,
-      colors: colors,
-      indices: indices,
-    );
-    canvas.drawVertices(
-      vertices,
-      BlendMode.modulate,
-      Paint()..color = const Color(0xFFFFFFFF),
-    );
-    vertices.dispose();
-
-    final spacing = _tickSpacing;
-    final limit = (Scene.floorExtent / spacing).floor();
-    final grid = _Triangles((2 * limit + 1) * 2 * limit * 4);
-    for (var line = -limit; line <= limit; line++) {
-      for (var from = -limit; from < limit; from++) {
-        final opacity =
-            0.22 * _floorFade(line * spacing, (from + 0.5) * spacing);
-        if (opacity < 0.01) continue;
-        final color = Palette.soft.withValues(alpha: opacity).toARGB32();
-        final (a, b, c) = (
-          line * spacing,
-          from * spacing,
-          (from + 1) * spacing,
-        );
-        final floor = scene.floorHeight;
-        if (projection.depth(a, b, floor) < Projection.nearest ||
-            projection.depth(a, c, floor) < Projection.nearest ||
-            projection.depth(b, a, floor) < Projection.nearest ||
-            projection.depth(c, a, floor) < Projection.nearest) {
-          continue;
-        }
-        for (final (start, end) in [
-          (projection.project(a, b, floor), projection.project(a, c, floor)),
-          (projection.project(b, a, floor), projection.project(c, a, floor)),
-        ]) {
-          grid.addLine(start.dx, start.dy, end.dx, end.dy, color, 1);
-        }
-      }
-    }
-    grid.flush(canvas);
-  }
-
-  static double _floorFade(double x, double y) {
-    final distance = math.sqrt(x * x + y * y);
-    final t = ((Scene.floorExtent - 0.5 - distance) / 7).clamp(0.0, 1.0);
-    return t * t * (3 - 2 * t);
   }
 
   /// The axes run to the edges of the screen, so the scene has no visible end.
@@ -392,7 +284,7 @@ class SurfacePainter extends CustomPainter {
       }
 
       final to = reach(axis == 2 ? 24 : Scene.extent);
-      final from = reach(axis == 2 ? scene.floorHeight : -Scene.extent);
+      final from = reach(axis == 2 ? -24 : -Scene.extent);
       void addLine(Direction a, Direction b, double width) => lines.add((
         from: project(a),
         to: project(b),

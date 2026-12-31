@@ -1,8 +1,6 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
 
-import 'scene_mesh.dart';
-
 typedef Direction = ({double x, double y, double z});
 
 Direction unit(double x, double y, double z) {
@@ -23,11 +21,7 @@ final List<Direction> _skyDirections = [
 
 /// How much light reaches each point, from 0 (none) to 1.
 class SceneLight {
-  SceneLight(int points)
-    : sun = _filled(points, 1),
-      sky = _filled(points, 0.9),
-      floorSun = _filled(Scene.floorPoints * Scene.floorPoints, 1),
-      floorSky = _filled(Scene.floorPoints * Scene.floorPoints, 1);
+  SceneLight(int points) : sun = _filled(points, 1), sky = _filled(points, 0.9);
 
   static Float32List _filled(int length, double value) =>
       Float32List(length)..fillRange(0, length, value);
@@ -37,32 +31,26 @@ class SceneLight {
 
   /// Ambient light. Low values are in dips and under the graph.
   final Float32List sky;
-  final Float32List floorSun;
-  final Float32List floorSky;
 }
 
 typedef LightRequest = ({
   Float32List positions,
   Float32List normals,
   Int32List triangles,
-  double floorHeight,
 });
 
 /// Lights a whole scene. Runs in the background because it is too slow for one
 /// frame.
 SceneLight traceLight(LightRequest request) {
-  final (:positions, :normals, :triangles, :floorHeight) = request;
+  final (:positions, :normals, :triangles) = request;
   final count = positions.length ~/ 3;
-  final light = SceneLight(count)
-    ..sky.fillRange(0, count, 0)
-    ..floorSky.fillRange(0, _floorCount, 0);
+  final light = SceneLight(count)..sky.fillRange(0, count, 0);
 
   void addFrom(
     Direction direction,
     int blur,
     double share,
     Float32List onPoints,
-    Float32List onFloor,
   ) {
     final map = _ShadowMap(direction)..draw(positions, triangles);
     for (var k = 0; k < count; k++) {
@@ -84,35 +72,18 @@ SceneLight traceLight(LightRequest request) {
             blur,
           );
     }
-    for (var k = 0; k < onFloor.length; k++) {
-      onFloor[k] +=
-          share *
-          map.openShare(
-            Scene.floorCoordinate(k % Scene.floorPoints),
-            Scene.floorCoordinate(k ~/ Scene.floorPoints),
-            floorHeight,
-            blur + 1,
-          );
-    }
   }
 
   light.sun.fillRange(0, count, 0);
-  light.floorSun.fillRange(0, _floorCount, 0);
-  addFrom(sunDirection, 1, 1, light.sun, light.floorSun);
+  addFrom(sunDirection, 1, 1, light.sun);
   for (final direction in _skyDirections) {
-    addFrom(direction, 0, 1 / _skyDirections.length, light.sky, light.floorSky);
+    addFrom(direction, 0, 1 / _skyDirections.length, light.sky);
   }
   for (var k = 0; k < count; k++) {
     light.sky[k] = 0.5 + 0.5 * light.sky[k];
   }
-  for (var k = 0; k < _floorCount; k++) {
-    light.floorSun[k] = 0.25 + 0.75 * light.floorSun[k];
-    light.floorSky[k] = 0.6 + 0.4 * light.floorSky[k];
-  }
   return light;
 }
-
-const int _floorCount = Scene.floorPoints * Scene.floorPoints;
 
 /// The scene seen from a light: for each spot, how close the nearest graph is.
 /// Anything behind that is in shadow.

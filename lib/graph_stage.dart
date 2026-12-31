@@ -191,10 +191,7 @@ class _GraphStageState extends State<GraphStage> {
       widget.stage,
       _camera.value.distance,
     );
-    _scene.fit(
-      heightLimit: (halfHeight * 1.2).clamp(5.0, 16.0),
-      floorHeight: -halfHeight.clamp(4.0, 14.0),
-    );
+    _scene.heightLimit = (halfHeight * 1.2).clamp(5.0, 16.0);
   }
 
   /// Zooms while keeping the grabbed point under the fingers.

@@ -69,17 +69,12 @@ class SurfaceScene extends ChangeNotifier {
   /// Graphs are cut off this far above and below z = 0. Set to fit the screen.
   double get heightLimit => _heightLimit;
   double _heightLimit = 8;
-  double get floorHeight => _floorHeight;
-  double _floorHeight = -6;
 
-  void fit({required double heightLimit, required double floorHeight}) {
-    if (heightLimit == _heightLimit && floorHeight == _floorHeight) return;
-    _heightLimit = heightLimit;
-    _floorHeight = floorHeight;
+  set heightLimit(double value) {
+    if (value == _heightLimit) return;
+    _heightLimit = value;
     _isStale = true;
   }
-
-  SceneLight get light => _light;
 
   /// ARGB colours of every point, on the side its normal points to.
   Int32List get front => _front;
@@ -110,10 +105,7 @@ class SurfaceScene extends ChangeNotifier {
       );
       // Keep the old light until the new one is ready, so nothing flashes.
       if (_light.sun.length != _mesh.vertexCount) {
-        final old = _light;
-        _light = SceneLight(_mesh.vertexCount)
-          ..floorSun.setAll(0, old.floorSun)
-          ..floorSky.setAll(0, old.floorSky);
+        _light = SceneLight(_mesh.vertexCount);
       }
       _colour();
       _trace();
@@ -138,7 +130,6 @@ class SurfaceScene extends ChangeNotifier {
         positions: traced.positions,
         normals: traced.normals,
         triangles: traced.triangles,
-        floorHeight: _floorHeight,
       ));
       if (_isDisposed) return;
       if (light.sun.length == _mesh.vertexCount) {
