@@ -48,5 +48,3 @@ cd velocity
 flutter pub get
 flutter run
 ```
-
-The project includes Android, iOS, web, macOS, Windows and Linux targets. So far it has been run on Android only.
