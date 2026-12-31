@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import 'contours.dart';
 import 'equation.dart';
 import 'graph_model.dart';
 import 'palette.dart';
@@ -87,7 +88,7 @@ class PlaneTransform {
 class PlaneCurve {
   const PlaneCurve(this.pointAt, this.start, this.end);
 
-  /// Returns null for implicit equations, which have no drawing order.
+  /// Returns null for equations that have no drawing order.
   static PlaneCurve? of(
     Equation equation,
     Values values, {
@@ -114,7 +115,9 @@ class PlaneCurve {
         0,
         turns * 2 * math.pi,
       ),
-      EquationKind.implicit || EquationKind.surface => null,
+      EquationKind.implicit ||
+      EquationKind.surface ||
+      EquationKind.solid => null,
     };
   }
 
@@ -211,66 +214,75 @@ void paintCurve(
   }
 }
 
-/// Draws where an implicit equation is zero, using marching squares.
-void paintImplicit(
+/// Draws an equation that has no drawing order.
+///
+/// A relation between x and y is a line. An equation with z is a height map:
+/// each line joins points of equal height, from blue (low) to red (high).
+void paintLevels(
   Canvas canvas,
   Equation equation,
   Values values,
   Offset Function(Offset pixel) toGraph, {
   required Size size,
   required double cell,
-  required Paint paint,
+  required double strokeWidth,
+  required bool hasColour,
+  double opacity = 1,
+  int levels = 12,
 }) {
   final x = variableIndex('x');
   final y = variableIndex('y');
-  double valueAt(Offset pixel) {
-    final point = toGraph(pixel);
+  final columns = (size.width / cell).ceil();
+  final rows = (size.height / cell).ceil();
+  ContourGrid sample() => ContourGrid(columns, rows, (column, row) {
+    final point = toGraph(Offset(column * cell, row * cell));
     values[x] = point.dx;
     values[y] = point.dy;
     return equation.evaluate(values);
+  });
+
+  final paint = Paint()
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = strokeWidth
+    ..strokeCap = StrokeCap.round;
+  void draw(ContourGrid grid, double level, Color color) {
+    final path = Path();
+    grid.trace(
+      level,
+      (from, to) => path
+        ..moveTo(from.dx * cell, from.dy * cell)
+        ..lineTo(to.dx * cell, to.dy * cell),
+    );
+    canvas.drawPath(path, paint..color = color.withValues(alpha: opacity));
   }
 
-  final columns = (size.width / cell).ceil();
-  final rows = (size.height / cell).ceil();
-  final corners = [
-    for (var row = 0; row <= rows; row++)
-      for (var column = 0; column <= columns; column++)
-        valueAt(Offset(column * cell, row * cell)),
-  ];
+  Color colorAt(double position) =>
+      hasColour ? Palette.speedAt(position) : Palette.ink;
 
-  // Where the curve crosses the edge from a to b, if it does.
-  Offset? crossing(Offset a, Offset b, double atA, double atB) {
-    if (!atA.isFinite || !atB.isFinite || (atA > 0) == (atB > 0)) return null;
-    final point = Offset.lerp(a, b, atA / (atA - atB))!;
-    // The sign also flips at a break such as 1/x, but there it is not near 0.
-    final between = valueAt(point).abs();
-    return between <= math.max(atA.abs(), atB.abs()) ? point : null;
-  }
-
-  final path = Path();
-  for (var row = 0; row < rows; row++) {
-    for (var column = 0; column < columns; column++) {
-      final i = row * (columns + 1) + column;
-      final topLeft = Offset(column * cell, row * cell);
-      final topRight = topLeft + Offset(cell, 0);
-      final bottomLeft = topLeft + Offset(0, cell);
-      final bottomRight = topLeft + Offset(cell, cell);
-      final (a, b) = (corners[i], corners[i + 1]);
-      final (c, d) = (corners[i + columns + 1], corners[i + columns + 2]);
-      final points = [
-        ?crossing(topLeft, topRight, a, b),
-        ?crossing(topRight, bottomRight, b, d),
-        ?crossing(bottomLeft, bottomRight, c, d),
-        ?crossing(topLeft, bottomLeft, a, c),
-      ];
-      for (var p = 0; p + 1 < points.length; p += 2) {
-        path
-          ..moveTo(points[p].dx, points[p].dy)
-          ..lineTo(points[p + 1].dx, points[p + 1].dy);
+  switch (equation.kind) {
+    case EquationKind.surface:
+      final grid = sample();
+      final range = grid.range;
+      if (range == null || range.high - range.low < 1e-9) return;
+      final (:low, :high) = range;
+      final step = gridStep((high - low) / levels);
+      for (var i = (low / step).ceil(); i * step <= high; i++) {
+        draw(grid, i * step, colorAt((i * step - low) / (high - low)));
       }
-    }
+    case EquationKind.solid:
+      // Slices through the shape at even heights around z = 0.
+      final z = variableIndex('z');
+      final height =
+          (toGraph(Offset.zero) - toGraph(Offset(0, size.height))).distance;
+      final step = gridStep(height / levels / 2);
+      final reach = levels ~/ 2;
+      for (var i = -reach; i <= reach; i++) {
+        values[z] = i * step;
+        draw(sample(), 0, colorAt((i + reach) / (2 * reach)));
+      }
+    default:
+      draw(sample(), 0, Palette.ink);
   }
-  canvas.drawPath(path, paint..style = PaintingStyle.stroke);
 }
 
 /// Draws the 2D grid, axes, unit markers and every visible equation.
@@ -310,18 +322,17 @@ class PlanePainter extends CustomPainter {
         turns: model.turns,
       );
       if (curve == null) {
-        paintImplicit(
+        paintLevels(
           canvas,
           equation,
           model.values,
           transform.toGraph,
           size: size,
-          cell: 6,
-          paint: Paint()
-            ..strokeWidth = 2.5
-            ..strokeCap = StrokeCap.round
-            // There is no drawing order to follow, so it fades in.
-            ..color = Palette.ink.withValues(alpha: opacity * progress.value),
+          cell: equation.kind == EquationKind.solid ? 8 : 6,
+          strokeWidth: equation.kind.usesHeight ? 1.8 : 2.5,
+          hasColour: model.options.contains(GraphOption.colour),
+          // There is no drawing order to follow, so it fades in.
+          opacity: opacity * progress.value,
         );
         continue;
       }

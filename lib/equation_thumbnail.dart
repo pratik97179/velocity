@@ -68,7 +68,7 @@ class _ThumbnailPainter extends CustomPainter {
       turns: turns,
     );
     if (curve == null) {
-      paintImplicit(
+      paintLevels(
         canvas,
         equation,
         values,
@@ -78,7 +78,9 @@ class _ThumbnailPainter extends CustomPainter {
         ),
         size: size,
         cell: 2,
-        paint: line..strokeWidth = 1.8,
+        strokeWidth: equation.kind == EquationKind.solid ? 1.2 : 1.8,
+        hasColour: true,
+        levels: 6,
       );
       return;
     }

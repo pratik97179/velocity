@@ -4,15 +4,20 @@ import 'package:flutter/foundation.dart';
 
 import 'equation.dart';
 
+/// Two ways to look at the same equations.
+enum GraphSpace { flat, solid }
+
 /// What the user can show or hide on the graph.
 enum GraphOption { colour, grid, numbers, shadow, mesh, handles }
 
 /// One equation card.
 class PlotItem {
-  PlotItem(this.source, {this.isVisible = true});
+  PlotItem(this.source) {
+    _parse();
+  }
 
   String source;
-  bool isVisible;
+  bool isVisible = true;
 
   /// The last valid version, kept while the text is only half typed.
   Equation? equation;
@@ -20,9 +25,9 @@ class PlotItem {
 
   bool get isDrawn => isVisible && equation != null;
 
-  void _parse(GraphSpace space) {
+  void _parse() {
     try {
-      equation = Equation.parse(source, space: space);
+      equation = Equation.parse(source);
       error = null;
     } on EquationException catch (exception) {
       error = exception;
@@ -41,23 +46,13 @@ class Parameter {
 /// Everything the user has entered. Zooming and drawing progress live elsewhere
 /// because they change every frame.
 class GraphModel extends ChangeNotifier {
-  GraphModel() {
-    _items.forEach((space, items) {
-      for (final item in items) {
-        item._parse(space);
-      }
-    });
-  }
-
   static const int minSeconds = 1;
   static const int maxSeconds = 10;
   static const double minTurns = 0.25;
   static const double maxTurns = 6;
 
-  final Map<GraphSpace, List<PlotItem>> _items = {
-    GraphSpace.flat: [PlotItem('y = x')],
-    GraphSpace.solid: [PlotItem('z = sin(x) cos(y)')],
-  };
+  /// Every equation. 2D and 3D both show all of them.
+  final List<PlotItem> items = [PlotItem('y = x')];
 
   final Map<String, Parameter> parameters = {};
   final Set<GraphOption> options = {...GraphOption.values};
@@ -70,8 +65,6 @@ class GraphModel extends ChangeNotifier {
 
   /// How long drawing takes.
   int seconds = 6;
-
-  List<PlotItem> get items => _items[space]!;
 
   PlotItem? get selected =>
       items.contains(_selected) ? _selected : items.firstOrNull;
@@ -95,18 +88,20 @@ class GraphModel extends ChangeNotifier {
     notifyListeners();
   }
 
-  void add(GraphSpace inSpace, String source) {
-    space = inSpace;
-    final item = PlotItem(source);
-    items.add(item);
-    _selected = item;
-    _parse(item);
+  /// Selects an empty equation, ready to type into.
+  void add() {
+    _selected = items.where((item) => item.source.trim().isEmpty).firstOrNull;
+    if (_selected == null) items.add(_selected = PlotItem(''));
     notifyListeners();
   }
 
   void edit(PlotItem item, String source) {
-    item.source = source;
-    _parse(item);
+    item
+      ..source = source
+      .._parse();
+    for (final letter in item.equation?.parameters ?? const <String>[]) {
+      parameters.putIfAbsent(letter, Parameter.new);
+    }
     notifyListeners();
   }
 
@@ -147,12 +142,5 @@ class GraphModel extends ChangeNotifier {
     }
     parameter.value = value.clamp(parameter.min, parameter.max);
     notifyListeners();
-  }
-
-  void _parse(PlotItem item) {
-    item._parse(space);
-    for (final letter in item.equation?.parameters ?? const <String>[]) {
-      parameters.putIfAbsent(letter, Parameter.new);
-    }
   }
 }

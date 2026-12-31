@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 
 import 'cards.dart';
-import 'equation.dart';
 import 'equation_strip.dart';
 import 'graph_model.dart';
 import 'graph_stage.dart';
@@ -139,7 +138,7 @@ class _GraphScreenState extends State<GraphScreen>
                     child: IgnorePointer(
                       child: Center(
                         child: ColourLegend(
-                          space: _model.space,
+                          model: _model,
                           barWidth: isNarrow ? 24 : 56,
                         ),
                       ),

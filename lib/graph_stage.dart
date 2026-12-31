@@ -56,8 +56,7 @@ class _GraphStageState extends State<GraphStage> {
   bool get _isFlat => _model.space == GraphSpace.flat;
   PlaneTransform get _transform =>
       PlaneTransform(_size, widget.stage, _view.value);
-  Projection get _projection =>
-      Projection(_camera.value, widget.stage, _scene.middle);
+  Projection get _projection => Projection(_camera.value, widget.stage);
 
   @override
   void initState() {
@@ -106,6 +105,8 @@ class _GraphStageState extends State<GraphStage> {
 
   List<Offset? Function(Values)> _candidates(Equation equation) {
     if (equation.kind == EquationKind.surface) {
+      // Its height map in 2D has no single point to hold on to.
+      if (_isFlat) return const [];
       final xIndex = variableIndex('x');
       final yIndex = variableIndex('y');
       return [
@@ -125,7 +126,12 @@ class _GraphStageState extends State<GraphStage> {
     PlaneCurve? curveOf(Values values) => PlaneCurve.of(
       equation,
       values,
-      bounds: _transform.bounds,
+      bounds: _isFlat
+          ? _transform.bounds
+          : Rect.fromCircle(
+              center: Offset.zero,
+              radius: 5 / _camera.value.zoom,
+            ),
       turns: _model.turns,
     );
     final curve = curveOf(_model.values);
@@ -135,8 +141,11 @@ class _GraphStageState extends State<GraphStage> {
         () {
           final input = curve.inputAt(i / 160);
           return (Values values) {
-            final point = _transform.toCanvas(curveOf(values)!.pointAt(input));
-            return point.isFinite ? point : null;
+            final point = curveOf(values)!.pointAt(input);
+            if (!point.isFinite) return null;
+            if (_isFlat) return _transform.toCanvas(point);
+            final zoom = _camera.value.zoom;
+            return _projection.project(point.dx * zoom, point.dy * zoom, 0);
           };
         }(),
     ];
@@ -212,7 +221,11 @@ class _GraphStageState extends State<GraphStage> {
     return LayoutBuilder(
       builder: (context, constraints) {
         _size = constraints.biggest;
-        _scene.heightLimit = Projection.heightLimitFor(widget.stage);
+        final halfHeight = Projection.halfHeight(widget.stage);
+        _scene.fit(
+          heightLimit: (halfHeight * 1.2).clamp(4.0, 12.0),
+          floorHeight: -halfHeight.clamp(3.0, 10.0),
+        );
         return Stack(
           fit: StackFit.expand,
           children: [

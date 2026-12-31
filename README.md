@@ -1,16 +1,28 @@
 # Velocity
 
-A graphing app, built with Flutter, for 2D curves and 3D surfaces.
+A graphing app, built with Flutter, that shows every equation in both 2D and 3D.
 
-Type an equation and Velocity draws it, coloured by speed, so you can see where a curve speeds up and slows down.
+Type any equation and Velocity works out what it describes and draws it, coloured by speed or steepness.
 
 ## Features
 
-- **2D graphs:** `y = f(x)`, `x = f(y)`, polar `r = f(θ)` and relations such as `x^2 + y^2 = 9`.
-- **3D surfaces:** `z = f(x, y)`, with soft shadows and ambient light.
-- **Speed colours:** blue is slowest, then green, yellow and red for fastest. Surfaces use the same colours for steepness.
+- **One list, two views:** 2D and 3D show the same equations. Switch at any time.
+- **Free typing:** curves, polar curves, relations, surfaces and closed shapes are recognised from what you type.
+- **Speed colours:** blue is slowest or flattest, then green, yellow and red for fastest or steepest.
 - **Sliders for letters:** any free letter, such as `a` in `y = a cos(x)`, gets its own slider.
 - **Handles:** drag a point on the graph to change a letter directly.
+- **Endless graphs:** zooming out always shows more.
+
+## How equations appear
+
+| Equation | In 2D | In 3D |
+|---|---|---|
+| `y = x^2`, `x = y^2`, `r = 2cos(3θ)` | A curve | An upright sheet through that curve |
+| `x^2 + y^2 = 9` | A curve | An upright sheet, here a cylinder |
+| `z = sin(x) cos(y)` | A height map, from blue (low) to red (high) | A surface |
+| `x^2 + y^2 + z^2 = 9` | A height map | A closed shape, here a sphere |
+
+An expression without `=` works too: `x^2` means `y = x^2`, and `x^2 + y^2` means `z = x^2 + y^2`.
 
 ## Controls
 

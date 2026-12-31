@@ -14,9 +14,6 @@ Values newValues() => Float64List(27);
 int variableIndex(String name) =>
     name == theta ? 26 : name.codeUnitAt(0) - 'a'.codeUnitAt(0);
 
-/// The kind of graph an equation is typed into.
-enum GraphSpace { flat, solid }
-
 /// Decides how an equation is drawn.
 enum EquationKind {
   /// y = f(x), traced along x.
@@ -31,8 +28,14 @@ enum EquationKind {
   /// Any other relation between x and y, drawn where [Equation.evaluate] is 0.
   implicit,
 
-  /// z = f(x, y), drawn as a surface. Only used in [GraphSpace.solid].
+  /// z = f(x, y), a surface with one height at each point.
   surface,
+
+  /// Any other relation that involves z, drawn where [Equation.evaluate] is 0.
+  solid;
+
+  /// True when the equation describes a shape in space rather than a curve.
+  bool get usesHeight => this == surface || this == solid;
 }
 
 class EquationException implements Exception {
@@ -50,133 +53,120 @@ class EquationException implements Exception {
 class Equation {
   const Equation._(this.kind, this.evaluate, this.parameters);
 
-  /// Throws an [EquationException] if [source] is not a drawable equation.
-  factory Equation.parse(String source, {GraphSpace space = GraphSpace.flat}) {
-    try {
-      return Equation._parse(source, space);
-    } on EquationException catch (error) {
-      if (error.isIncomplete || !_endsInPartialName(source, space)) {
-        rethrow;
-      }
-      throw EquationException(error.message, isIncomplete: true);
+  /// Works out what kind of graph [source] describes.
+  ///
+  /// Throws an [EquationException] if it is not a drawable equation.
+  factory Equation.parse(String source) {
+    if (_endsInPartialName(source)) {
+      throw const EquationException(
+        'The function name is not finished',
+        isIncomplete: true,
+      );
     }
-  }
-
-  /// True when finishing the last name fixes the equation. For example, y = sqr
-  /// contains r, but y = sqrt(0) does not.
-  static bool _endsInPartialName(String source, GraphSpace space) {
-    final text = source.toLowerCase();
-    for (final name in _longNames) {
-      for (var typed = 1; typed < name.length; typed++) {
-        if (!text.endsWith(name.substring(0, typed))) continue;
-        final rest = name.substring(typed);
-        final argument = _functions.containsKey(name) ? '(0)' : '';
-        try {
-          Equation._parse('$text$rest$argument', space);
-          return true;
-        } on EquationException catch (error) {
-          if (error.isIncomplete) return true;
-        }
-      }
-    }
-    return false;
-  }
-
-  factory Equation._parse(String source, GraphSpace space) => switch (space) {
-    GraphSpace.flat => Equation._parseFlat(source),
-    GraphSpace.solid => Equation._parseSolid(source),
-  };
-
-  factory Equation._parseSolid(String source) {
     final sides = [for (final side in source.split('=')) _Parser(side).parse()];
     if (sides.length > 2) {
       throw const EquationException('Use only one = sign');
     }
-    const others = {'z', 'r', theta};
-    if (sides.length == 1) {
-      if (sides[0].usesAny(others)) {
-        throw const EquationException(
-          'Add an = sign, like z = x + y',
-          isIncomplete: true,
-        );
-      }
-      return _explicit(EquationKind.surface, sides[0]);
-    }
+    if (sides.length == 1) return Equation._parseExpression(sides.single);
+
     final [left, right] = sides;
-    if (left.name == 'z' && !right.usesAny(others)) {
-      return _explicit(EquationKind.surface, right);
-    }
-    if (right.name == 'z' && !left.usesAny(others)) {
-      return _explicit(EquationKind.surface, left);
-    }
-    throw const EquationException('In 3D, write z = with x and y');
-  }
-
-  factory Equation._parseFlat(String source) {
-    final sides = source.split('=');
-    if (sides.length > 2) {
-      throw const EquationException('Use only one = sign');
-    }
-    if (sides.length == 1) {
-      final expression = _Parser(source).parse();
-      if (expression.usesAny(const {'z'})) {
-        throw const EquationException('Switch to 3D to draw z');
-      }
-      if (expression.usesAny(const {'y', 'r', theta})) {
-        throw const EquationException(
-          'Add an = sign, like y = x or r = θ',
-          isIncomplete: true,
-        );
-      }
-      return _explicit(EquationKind.yOfX, expression);
-    }
-
-    final left = _Parser(sides[0]).parse();
-    final right = _Parser(sides[1]).parse();
-    if (left.usesAny(const {'z'}) || right.usesAny(const {'z'})) {
-      throw const EquationException('Switch to 3D to draw z');
-    }
-    for (final (kind, name, others) in const [
-      (EquationKind.yOfX, 'y', {'y', 'r', theta}),
-      (EquationKind.xOfY, 'x', {'x', 'r', theta}),
-      (EquationKind.rOfTheta, 'r', {'r', 'x', 'y'}),
+    for (final (kind, name, allowed) in const [
+      (EquationKind.yOfX, 'y', {'x'}),
+      (EquationKind.xOfY, 'x', {'y'}),
+      (EquationKind.rOfTheta, 'r', {theta}),
+      (EquationKind.surface, 'z', {'x', 'y', 'r', theta}),
     ]) {
+      final others = _coordinates.difference(allowed);
       if (left.name == name && !right.usesAny(others)) {
-        return _explicit(kind, right);
+        return Equation._of(kind, right);
       }
       if (right.name == name && !left.usesAny(others)) {
-        return _explicit(kind, left);
+        return Equation._of(kind, left);
       }
     }
 
-    final variables = left.variables.union(right.variables);
-    if (variables.contains('r') || variables.contains(theta)) {
-      throw const EquationException('Write polar equations as r = f(θ)');
-    }
-    if (!variables.contains('x') && !variables.contains('y')) {
+    final difference = _Parser._combine(left, right, (a, b) => a - b);
+    if (!difference.usesAny(_coordinates)) {
       throw const EquationException(
-        'Use x, y or r in the equation',
+        'Use x, y, z, r or θ in the equation',
         isIncomplete: true,
       );
     }
-    final evaluateLeft = left.evaluate;
-    final evaluateRight = right.evaluate;
-    return Equation._(
-      EquationKind.implicit,
-      (values) => evaluateLeft(values) - evaluateRight(values),
-      _parametersOf(variables),
+    return Equation._of(
+      difference.usesAny(const {'z'})
+          ? EquationKind.solid
+          : EquationKind.implicit,
+      difference,
     );
   }
 
-  static Equation _explicit(EquationKind kind, _Expression expression) =>
-      Equation._(
-        kind,
-        expression.evaluate,
-        _parametersOf(expression.variables),
+  /// True for text such as y = sqr, which would otherwise be read as s, q and r
+  /// multiplied until the t is typed. Two letters are more likely variables.
+  static bool _endsInPartialName(String source) {
+    final text = source.toLowerCase();
+    return _longNames.any((name) {
+      for (var typed = 3; typed < name.length; typed++) {
+        final start = name.substring(0, typed);
+        if (text.endsWith(start) && !_longNames.contains(start)) return true;
+      }
+      return false;
+    });
+  }
+
+  /// An expression without = is the height, or whichever side is missing.
+  factory Equation._parseExpression(_Expression expression) {
+    final used = expression.variables.intersection(_coordinates);
+    final isUnfinished =
+        used.contains('z') ||
+        // More likely the start of y = or r = than a complete expression.
+        (expression.name != null && expression.name != 'x');
+    if (isUnfinished) {
+      throw const EquationException(
+        'Add an = sign, like y = x',
+        isIncomplete: true,
       );
+    }
+    final kind = switch (used.toList()) {
+      [] || ['x'] => EquationKind.yOfX,
+      ['y'] => EquationKind.xOfY,
+      [theta] => EquationKind.rOfTheta,
+      _ => EquationKind.surface,
+    };
+    return Equation._of(kind, expression);
+  }
+
+  factory Equation._of(EquationKind kind, _Expression expression) {
+    final evaluate = expression.evaluate;
+    final isTraced =
+        kind == EquationKind.yOfX ||
+        kind == EquationKind.xOfY ||
+        kind == EquationKind.rOfTheta;
+    final needsPolar = !isTraced && expression.usesAny(const {'r', theta});
+    return Equation._(
+      kind,
+      needsPolar ? _withPolar(evaluate) : evaluate,
+      _parametersOf(expression.variables),
+    );
+  }
+
+  /// Fills in r and θ from x and y.
+  static Evaluator _withPolar(Evaluator evaluate) {
+    final x = variableIndex('x');
+    final y = variableIndex('y');
+    final r = variableIndex('r');
+    final angle = variableIndex(theta);
+    return (values) {
+      values[r] = math.sqrt(values[x] * values[x] + values[y] * values[y]);
+      values[angle] = math.atan2(values[y], values[x]);
+      return evaluate(values);
+    };
+  }
+
+  /// Letters with a fixed meaning. All others get a slider.
+  static const Set<String> _coordinates = {'x', 'y', 'z', 'r', theta};
 
   static List<String> _parametersOf(Set<String> variables) =>
-      variables.difference(const {'x', 'y', 'z', 'r', theta}).toList()..sort();
+      variables.difference(_coordinates).toList()..sort();
 
   final EquationKind kind;
 

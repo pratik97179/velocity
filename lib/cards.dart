@@ -352,6 +352,8 @@ class _EquationFieldState extends State<_EquationField> {
       constraints: const BoxConstraints(minWidth: 90),
       child: TextField(
         controller: _controller,
+        // A new equation is ready to type into.
+        autofocus: widget.item.source.isEmpty,
         onChanged: (text) => widget.model.edit(widget.item, text),
         style: DefaultTextStyle.of(context).style.copyWith(color: widget.color),
         cursorColor: Palette.ink,
@@ -363,9 +365,7 @@ class _EquationFieldState extends State<_EquationField> {
           isCollapsed: true,
           // The whole height of the card starts typing, not only the text.
           contentPadding: const EdgeInsets.symmetric(vertical: 18),
-          hintText: widget.model.space == GraphSpace.flat
-              ? 'y = x^2'
-              : 'z = x^2',
+          hintText: 'Type any equation',
           hintStyle: const TextStyle(color: Palette.dim),
         ),
       ),
@@ -562,46 +562,21 @@ class _SliderCardState extends State<_SliderCard> {
   }
 }
 
-/// Adds an equation from a ready-made example.
+/// Adds an empty equation to type into.
 class AddButton extends StatelessWidget {
   const AddButton({super.key, required this.model});
-
-  static const List<(IconData, String, GraphSpace, String)> _examples = [
-    (Icons.show_chart_rounded, 'curve', GraphSpace.flat, 'y = x^2/4'),
-    (Icons.filter_vintage_outlined, 'polar', GraphSpace.flat, 'r = 2sin(2θ)'),
-    (Icons.circle_outlined, 'relation', GraphSpace.flat, 'x^2 + y^2 = 9'),
-    (Icons.layers_outlined, 'surface', GraphSpace.solid, 'z = cos(x) + sin(y)'),
-  ];
 
   final GraphModel model;
 
   @override
   Widget build(BuildContext context) {
-    // The menu opens outside this widget, so it needs the style handed over.
-    final textStyle = DefaultTextStyle.of(context).style;
-    return PopupMenuButton<(IconData, String, GraphSpace, String)>(
-      tooltip: 'Add equation',
-      position: PopupMenuPosition.over,
-      color: Palette.active,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-      onSelected: (example) => model.add(example.$3, example.$4),
-      itemBuilder: (context) => [
-        for (final example in _examples)
-          PopupMenuItem(
-            value: example,
-            child: Row(
-              spacing: 12,
-              children: [
-                Icon(example.$1, size: 20, color: Palette.ink),
-                Text(example.$2, style: textStyle),
-              ],
-            ),
-          ),
-      ],
-      child: const GraphCard(
+    return Tooltip(
+      message: 'Add equation',
+      child: GraphCard(
         height: 44,
-        padding: EdgeInsets.symmetric(horizontal: 11),
-        child: Icon(Icons.add_rounded, size: 22, color: Palette.soft),
+        padding: const EdgeInsets.symmetric(horizontal: 11),
+        onTap: model.add,
+        child: const Icon(Icons.add_rounded, size: 22, color: Palette.soft),
       ),
     );
   }
@@ -814,15 +789,17 @@ class _Choice extends StatelessWidget {
 
 /// Explains the colours.
 class ColourLegend extends StatelessWidget {
-  const ColourLegend({super.key, required this.space, required this.barWidth});
+  const ColourLegend({super.key, required this.model, required this.barWidth});
 
-  final GraphSpace space;
+  final GraphModel model;
   final double barWidth;
 
   @override
   Widget build(BuildContext context) {
-    final (low, high) = switch (space) {
-      GraphSpace.flat => ('slow', 'fast'),
+    final usesHeight = model.selected?.equation?.kind.usesHeight ?? false;
+    final (low, high) = switch (model.space) {
+      _ when !usesHeight => ('slow', 'fast'),
+      GraphSpace.flat => ('low', 'high'),
       GraphSpace.solid => ('flat', 'steep'),
     };
     return DefaultTextStyle.merge(

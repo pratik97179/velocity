@@ -99,8 +99,6 @@ class _EquationStripState extends State<EquationStrip> {
           child: SizedBox(
             width: constraints.maxWidth,
             child: SingleChildScrollView(
-              // 2D and 3D each start at their own first equation.
-              key: ValueKey(_model.space),
               scrollDirection: Axis.horizontal,
               physics: widget.isPaged ? const PageScrollPhysics() : null,
               padding: widget.isPaged
@@ -137,7 +135,7 @@ class EquationPicker extends StatelessWidget {
             Semantics(
               button: true,
               selected: item == model.selected,
-              label: item.source,
+              label: item.source.isEmpty ? 'New equation' : item.source,
               child: GestureDetector(
                 onTap: () => model.select(item),
                 child: Container(

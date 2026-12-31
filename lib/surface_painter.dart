@@ -7,11 +7,13 @@ import 'package:flutter/material.dart';
 import 'graph_model.dart';
 import 'palette.dart';
 import 'plane_painter.dart';
+import 'scene_light.dart';
+import 'scene_mesh.dart';
 import 'surface_scene.dart';
 
 /// Where the 3D scene is seen from.
 class Camera {
-  const Camera({this.yaw = -0.95, this.pitch = 0.72, this.zoom = 1});
+  const Camera({this.yaw = -1.9, this.pitch = 0.6, this.zoom = 1});
 
   static const double minPitch = 0.04;
   static const double maxPitch = 1.45;
@@ -28,14 +30,8 @@ class Camera {
 
 /// Projects scene points onto the canvas.
 class Projection {
-  /// [middle] is the height shown at the centre of the [stage].
-  Projection(Camera camera, Rect stage, double middle)
-    : centre =
-          stage.center +
-          Offset(
-            0,
-            middle * math.cos(camera.pitch) * _scaleFor(stage) / _distance,
-          ),
+  Projection(Camera camera, Rect stage)
+    : _centre = stage.center,
       _scale = _scaleFor(stage) {
     final cosYaw = math.cos(camera.yaw);
     final sinYaw = math.sin(camera.yaw);
@@ -44,58 +40,54 @@ class Projection {
     _back = (x: cosYaw * cosPitch, y: sinYaw * cosPitch, z: sinPitch);
     _right = (x: -sinYaw, y: cosYaw, z: 0);
     _up = (x: -cosYaw * sinPitch, y: -sinYaw * sinPitch, z: cosPitch);
-    eye = (
-      x: _back.x * _distance,
-      y: _back.y * _distance,
-      z: _back.z * _distance,
-    );
   }
 
-  /// On tall screens the corners of the scene may leave the sides, which uses
-  /// the height much better.
+  static const double _distance = 25;
+
+  /// On tall screens the scene runs past the sides, which uses the height.
   static double _scaleFor(Rect stage) =>
       1.6 * math.min(stage.width * 1.55, stage.height * 1.05);
 
-  /// How far surfaces can rise and fall before they leave the [stage].
-  static double heightLimitFor(Rect stage) {
-    final unit = _scaleFor(stage) / _distance;
-    return ((stage.height / 2 / unit - 3) / 0.75).clamp(4.0, 8.0);
-  }
+  /// Scene units from the middle of the [stage] to its top, seen from the side.
+  static double halfHeight(Rect stage) =>
+      stage.height / 2 / (_scaleFor(stage) / _distance);
 
-  final Offset centre;
+  final Offset _centre;
   final double _scale;
-  static const double _distance = 25;
 
   /// Direction from the scene to the camera.
   late final Direction _back;
   late final Direction _right;
   late final Direction _up;
-  late final Direction eye;
 
   double depth(double x, double y, double z) =>
       _distance - (x * _back.x + y * _back.y + z * _back.z);
 
-  /// Writes a point straight into [xs] and [ys], for the thousands of points on
-  /// a surface.
-  void projectInto(
-    Float32List xs,
-    Float32List ys,
-    int k,
-    double x,
-    double y,
-    double z,
-  ) {
-    final scale = _scale / depth(x, y, z);
-    xs[k] = centre.dx + (x * _right.x + y * _right.y) * scale;
-    ys[k] = centre.dy - (x * _up.x + y * _up.y + z * _up.z) * scale;
-  }
-
   Offset project(double x, double y, double z) {
     final scale = _scale / depth(x, y, z);
     return Offset(
-      centre.dx + (x * _right.x + y * _right.y) * scale,
-      centre.dy - (x * _up.x + y * _up.y + z * _up.z) * scale,
+      _centre.dx + (x * _right.x + y * _right.y) * scale,
+      _centre.dy - (x * _up.x + y * _up.y + z * _up.z) * scale,
     );
+  }
+
+  /// Projects many points at once, without an object for each.
+  void projectAll(
+    Float32List positions,
+    Float32List xs,
+    Float32List ys,
+    Float32List depths,
+  ) {
+    for (var k = 0; k < xs.length; k++) {
+      final x = positions[k * 3];
+      final y = positions[k * 3 + 1];
+      final z = positions[k * 3 + 2];
+      final away = depth(x, y, z);
+      final scale = _scale / away;
+      depths[k] = away;
+      xs[k] = _centre.dx + (x * _right.x + y * _right.y) * scale;
+      ys[k] = _centre.dy - (x * _up.x + y * _up.y + z * _up.z) * scale;
+    }
   }
 }
 
@@ -107,6 +99,7 @@ class _Triangles {
 
   final Float32List _positions;
   final Int32List _colors;
+  int _first = 0;
   int _count = 0;
 
   void add(
@@ -144,7 +137,8 @@ class _Triangles {
     double width,
   ) {
     final length = math.sqrt((bx - ax) * (bx - ax) + (by - ay) * (by - ay));
-    if (length == 0) return;
+    // Also skips lines that are not a number.
+    if (!(length > 0)) return;
     final nx = -(by - ay) / length * width / 2;
     final ny = (bx - ax) / length * width / 2;
     add(
@@ -171,12 +165,13 @@ class _Triangles {
     );
   }
 
-  void paint(Canvas canvas) {
-    if (_count == 0) return;
+  /// Draws what was added since the last call.
+  void flush(Canvas canvas) {
+    if (_count == _first) return;
     final vertices = ui.Vertices.raw(
       ui.VertexMode.triangles,
-      Float32List.sublistView(_positions, 0, _count * 6),
-      colors: Int32List.sublistView(_colors, 0, _count * 3),
+      Float32List.sublistView(_positions, _first * 6, _count * 6),
+      colors: Int32List.sublistView(_colors, _first * 3, _count * 3),
     );
     canvas.drawVertices(
       vertices,
@@ -184,18 +179,15 @@ class _Triangles {
       Paint()..color = const Color(0xFFFFFFFF),
     );
     vertices.dispose();
+    _first = _count;
   }
 }
 
-/// A surface point on the canvas.
-class _Projected {
-  _Projected(int count) : x = Float32List(count), y = Float32List(count);
+/// Lines and labels of the axes, which are drawn in between the graphs.
+typedef _AxisLine = ({Offset from, Offset to, double width, double depth});
+typedef _AxisLabel = ({TextPainter text, Offset at, double depth});
 
-  final Float32List x;
-  final Float32List y;
-}
-
-/// Draws the lit floor, the axes and every visible surface.
+/// Draws the lit floor, the axes and every visible equation.
 ///
 /// There is no depth buffer, so everything is drawn from far to near.
 class SurfacePainter extends CustomPainter {
@@ -215,10 +207,7 @@ class SurfacePainter extends CustomPainter {
   final Rect stage;
   final double labelSize;
 
-  static const int _meshLine = 0x59000000;
-  static const double _axisLength = 6.1;
-
-  /// The surface is revealed from low x to high x.
+  /// Graphs are revealed from low x to high x.
   double get _sweep => progress.value >= 1
       ? double.infinity
       : -Scene.extent + 2 * Scene.extent * progress.value;
@@ -234,18 +223,18 @@ class SurfacePainter extends CustomPainter {
     if (size.isEmpty || stage.isEmpty) return;
     canvas.clipRect(Offset.zero & size);
     // Bring the scene up to date before any part of it is drawn.
-    final meshes = scene.meshes;
-    final projection = Projection(camera.value, stage, scene.middle);
+    final mesh = scene.mesh;
+    final projection = Projection(camera.value, stage);
     _paintFloor(canvas, projection);
-    _paintAxes(canvas, projection, isHidden: true);
-    _paintSurfaces(canvas, projection, meshes);
-    _paintAxes(canvas, projection, isHidden: false);
+    final (lines, labels) = _buildAxes(projection);
+    _paintGraphs(canvas, size, projection, mesh, lines, labels);
   }
 
   void _paintFloor(Canvas canvas, Projection projection) {
     const count = Scene.floorPoints;
     final hasShadow = model.options.contains(GraphOption.shadow);
     final sweep = _sweep;
+    final light = scene.light;
     final positions = Float32List(count * count * 2);
     final colors = Int32List(count * count);
     for (var k = 0; k < count * count; k++) {
@@ -255,12 +244,12 @@ class SurfacePainter extends CustomPainter {
       positions[k * 2] = point.dx;
       positions[k * 2 + 1] = point.dy;
 
-      // Shadows arrive with the part of the surface that casts them.
+      // Shadows arrive with the part of the graph that casts them.
       final reveal = hasShadow
           ? ((sweep - x + 0.6) / 1.2).clamp(0.0, 1.0)
           : 0.0;
-      final sun = 1 + (scene.floor.sun[k] - 1) * reveal;
-      final sky = 1 + (scene.floor.sky[k] - 1) * reveal;
+      final sun = 1 + (light.floorSun[k] - 1) * reveal;
+      final sky = 1 + (light.floorSky[k] - 1) * reveal;
       final fade = _floorFade(x, y);
       int channel(double base, double skyTint, double sunTint, double ground) {
         final lit = base * (skyTint * sky + sunTint * sun);
@@ -304,271 +293,121 @@ class SurfacePainter extends CustomPainter {
     );
     vertices.dispose();
 
-    final paint = Paint()..strokeWidth = 1;
     final spacing = _tickSpacing;
     final limit = (Scene.floorExtent / spacing).floor();
+    final grid = _Triangles((2 * limit + 1) * 2 * limit * 4);
     for (var line = -limit; line <= limit; line++) {
       for (var from = -limit; from < limit; from++) {
         final opacity =
             0.22 * _floorFade(line * spacing, (from + 0.5) * spacing);
         if (opacity < 0.01) continue;
-        paint.color = Palette.soft.withValues(alpha: opacity);
+        final color = Palette.soft.withValues(alpha: opacity).toARGB32();
         final (a, b, c) = (
           line * spacing,
           from * spacing,
           (from + 1) * spacing,
         );
-        canvas
-          ..drawLine(
-            projection.project(a, b, scene.floorHeight),
-            projection.project(a, c, scene.floorHeight),
-            paint,
-          )
-          ..drawLine(
-            projection.project(b, a, scene.floorHeight),
-            projection.project(c, a, scene.floorHeight),
-            paint,
-          );
+        final floor = scene.floorHeight;
+        for (final (start, end) in [
+          (projection.project(a, b, floor), projection.project(a, c, floor)),
+          (projection.project(b, a, floor), projection.project(c, a, floor)),
+        ]) {
+          grid.addLine(start.dx, start.dy, end.dx, end.dy, color, 1);
+        }
       }
     }
+    grid.flush(canvas);
   }
 
   static double _floorFade(double x, double y) {
     final distance = math.sqrt(x * x + y * y);
-    final t = ((8.8 - distance) / 3.4).clamp(0.0, 1.0);
+    final t = ((Scene.floorExtent - 0.5 - distance) / 7).clamp(0.0, 1.0);
     return t * t * (3 - 2 * t);
   }
 
-  void _paintSurfaces(
-    Canvas canvas,
-    Projection projection,
-    List<SurfaceMesh> meshes,
-  ) {
-    if (meshes.isEmpty) return;
-    const points = Scene.points;
-    final sweep = _sweep;
-    // The last column slides along with the sweep, so the edge moves smoothly.
-    final reached = sweep.isFinite
-        ? ((sweep + Scene.extent) / Scene.cell).clamp(0.0, Scene.cells * 1.0)
-        : Scene.cells * 1.0;
-    final lastColumn = reached.ceil();
-    if (lastColumn == 0) return;
-    double columnAt(int i) =>
-        i == lastColumn ? math.min(reached, i * 1.0) : i * 1.0;
+  /// The axes run to the edges of the screen, so the scene has no visible end.
+  (List<_AxisLine>, List<_AxisLabel>) _buildAxes(Projection projection) {
+    const step = 0.25;
+    final lines = <_AxisLine>[];
+    final labels = <_AxisLabel>[];
+    final area = stage.deflate(16);
+    final spacing = _tickSpacing;
+    final hasNumbers = model.options.contains(GraphOption.numbers);
 
-    final projected = [
-      for (final mesh in meshes)
-        () {
-          final result = _Projected(points * points);
-          for (var j = 0; j < points; j++) {
-            for (var i = 0; i <= lastColumn; i++) {
-              final k = j * points + i;
-              var z = mesh.heights[k];
-              final column = columnAt(i);
-              if (column < i) {
-                z += (mesh.heights[k - 1] - z) * (i - column);
-              }
-              projection.projectInto(
-                result.x,
-                result.y,
-                k,
-                -Scene.extent + column * Scene.cell,
-                Scene.coordinate(j),
-                z,
-              );
-            }
-          }
-          return result;
-        }(),
-    ];
-
-    final hasMesh = model.options.contains(GraphOption.mesh);
-    final triangles = _Triangles(
-      meshes.length * Scene.cells * Scene.cells * (hasMesh ? 6 : 2),
-    );
-    final columns = _farToNear(projection.eye.x, lastColumn);
-    final rows = _farToNear(projection.eye.y, Scene.cells);
-    final order = [for (var m = 0; m < meshes.length; m++) m];
-
-    for (final i in columns) {
-      for (final j in rows) {
-        final k = j * points + i;
-        if (meshes.length > 1) {
-          // Within a cell, the surface further from the camera goes first.
-          final x = Scene.coordinate(i);
-          final y = Scene.coordinate(j);
-          double depth(int m) {
-            final z = meshes[m].heights[k];
-            return z.isNaN ? 0 : projection.depth(x, y, z);
-          }
-
-          order.sort((a, b) => depth(b).compareTo(depth(a)));
-        }
-        for (final m in order) {
-          _addCell(triangles, meshes[m], projected[m], i, j, hasMesh);
-        }
-      }
-    }
-    triangles.paint(canvas);
-
-    if (sweep.isFinite) _paintSweepEdge(canvas, projected, meshes, lastColumn);
-  }
-
-  void _addCell(
-    _Triangles triangles,
-    SurfaceMesh mesh,
-    _Projected at,
-    int i,
-    int j,
-    bool hasMesh,
-  ) {
-    const points = Scene.points;
-    final a = j * points + i;
-    final b = a + 1;
-    final c = a + points;
-    final d = c + 1;
-    final heights = mesh.heights;
-    if ((heights[a] + heights[b] + heights[c] + heights[d]).isNaN) return;
-    // A drop this large within one cell is a break, as in tan(x), not a slope.
-    final span =
-        math.max(
-          math.max(heights[a], heights[b]),
-          math.max(heights[c], heights[d]),
-        ) -
-        math.min(
-          math.min(heights[a], heights[b]),
-          math.min(heights[c], heights[d]),
-        );
-    if (span > scene.heightLimit) return;
-
-    void triangle(int p, int q, int r) {
-      final cross =
-          (at.x[q] - at.x[p]) * (at.y[r] - at.y[p]) -
-          (at.y[q] - at.y[p]) * (at.x[r] - at.x[p]);
-      // Canvas y grows downward, so a side seen from above turns negative.
-      final colors = cross < 0 ? mesh.above : mesh.below;
-      triangles.add(
-        at.x[p],
-        at.y[p],
-        colors[p],
-        at.x[q],
-        at.y[q],
-        colors[q],
-        at.x[r],
-        at.y[r],
-        colors[r],
-      );
-    }
-
-    triangle(a, b, c);
-    triangle(b, d, c);
-    if (!hasMesh) return;
-    const perUnit = Scene.cells ~/ (2 * Scene.extent);
-    if (i % perUnit == 0) {
-      triangles.addLine(at.x[a], at.y[a], at.x[c], at.y[c], _meshLine, 1.2);
-    }
-    if (j % perUnit == 0) {
-      triangles.addLine(at.x[a], at.y[a], at.x[b], at.y[b], _meshLine, 1.2);
-    }
-  }
-
-  void _paintSweepEdge(
-    Canvas canvas,
-    List<_Projected> projected,
-    List<SurfaceMesh> meshes,
-    int column,
-  ) {
-    final paint = Paint()
-      ..color = Palette.ink
-      ..strokeWidth = 2
-      ..strokeCap = StrokeCap.round;
-    for (var m = 0; m < meshes.length; m++) {
-      for (var j = 0; j < Scene.cells; j++) {
-        final k = j * Scene.points + column;
-        final from = Offset(projected[m].x[k], projected[m].y[k]);
-        final to = Offset(
-          projected[m].x[k + Scene.points],
-          projected[m].y[k + Scene.points],
-        );
-        if (from.isFinite && to.isFinite) canvas.drawLine(from, to, paint);
-      }
-    }
-  }
-
-  /// Cell numbers along one side, ending at the ones closest to the [eye].
-  static List<int> _farToNear(double eye, int count) {
-    final nearest = ((eye + Scene.extent) / Scene.cell).floor();
-    return [for (var i = 0; i < count; i++) i]
-      ..sort((a, b) => (b - nearest).abs().compareTo((a - nearest).abs()));
-  }
-
-  /// Draws the parts of the axes that a surface hides, or the parts it does not.
-  void _paintAxes(
-    Canvas canvas,
-    Projection projection, {
-    required bool isHidden,
-  }) {
-    const step = 0.2;
-    final paint = Paint()
-      ..color = Palette.soft
-      ..strokeWidth = 1.6
-      ..strokeCap = StrokeCap.round;
     for (var axis = 0; axis < 3; axis++) {
-      final from = axis == 2 ? scene.floorHeight : -_axisLength;
-      final to = axis == 2 ? scene.axisHeight : _axisLength;
       Direction at(double t) =>
           (x: axis == 0 ? t : 0, y: axis == 1 ? t : 0, z: axis == 2 ? t : 0);
       Offset project(Direction p) => projection.project(p.x, p.y, p.z);
+      double depth(Direction p) => projection.depth(p.x, p.y, p.z);
 
-      for (var t = from; t < to - 1e-6; t += step) {
-        final next = math.min(t + step, to);
-        if (_isBehindSurface(at((t + next) / 2), projection) != isHidden) {
-          continue;
+      double reach(double limit) {
+        final direction = limit.sign;
+        var t = 0.0;
+        while (t < limit.abs()) {
+          final next = at((t + step) * direction);
+          if (depth(next) < 5 || !area.contains(project(next))) break;
+          t += step;
         }
-        canvas.drawLine(project(at(t)), project(at(next)), paint);
+        return t * direction;
       }
 
-      if (isHidden) continue;
-      final spacing = _tickSpacing;
+      final to = reach(axis == 2 ? 24 : Scene.extent);
+      final from = reach(axis == 2 ? scene.floorHeight : -Scene.extent);
+      void addLine(Direction a, Direction b, double width) => lines.add((
+        from: project(a),
+        to: project(b),
+        width: width,
+        // Slightly nearer, so a line lying on a graph stays visible.
+        depth: (depth(a) + depth(b)) / 2 - 0.35,
+      ));
+
+      for (var t = from; t < to - 1e-6; t += step) {
+        addLine(at(t), at(math.min(t + step, to)), 1.6);
+      }
+
       // Seen end on, an axis has no room for its numbers.
       final room = (project(at(spacing)) - project(at(0))).distance;
       for (
         var tick = (from / spacing).ceil();
-        tick * spacing < to - 0.2;
+        tick * spacing < to - 0.6;
         tick++
       ) {
         if (tick == 0) continue;
         final p = at(tick * spacing);
-        if (_isBehindSurface(p, projection)) continue;
         // Ticks are short and upright, or level on the upright axis.
         final (dx, dz) = axis == 2 ? (0.09, 0.0) : (0.0, 0.09);
-        canvas.drawLine(
-          projection.project(p.x - dx, p.y, p.z - dz),
-          projection.project(p.x + dx, p.y, p.z + dz),
-          paint,
+        addLine(
+          (x: p.x - dx, y: p.y, z: p.z - dz),
+          (x: p.x + dx, y: p.y, z: p.z + dz),
+          1.6,
         );
-        if (!model.options.contains(GraphOption.numbers) || room < 14) {
-          continue;
-        }
+        if (!hasNumbers || room < 14) continue;
         final number = gridLabel(tick, _tickStep, labelSize);
-        final beside = axis == 2
-            ? Offset(-number.width - 7, -number.height / 2)
-            : Offset(-number.width / 2, 6);
-        number
-          ..paint(canvas, project(p) + beside)
-          ..dispose();
+        labels.add((
+          text: number,
+          at:
+              project(p) +
+              (axis == 2
+                  ? Offset(-number.width - 7, -number.height / 2)
+                  : Offset(-number.width / 2, 6)),
+          depth: depth(p) - 0.6,
+        ));
       }
-      final tip = project(at(to + 0.45));
-      final base = project(at(to));
-      final along = tip - base;
-      if (along.distance > 1) {
-        final side = Offset(-along.dy, along.dx) / along.distance * 4.5;
-        canvas.drawPath(
-          Path()..addPolygon([tip, base + side, base - side], true),
-          Paint()..color = Palette.ink,
-        );
+
+      final tip = project(at(to));
+      final along = tip - project(at(to - 0.5));
+      if (to < 1 || along.distance < 1) continue;
+      final forward = along / along.distance;
+      final side = Offset(-forward.dy, forward.dx) * 4.5;
+      for (final wing in [side, -side]) {
+        lines.add((
+          from: tip,
+          to: tip - forward * 9 + wing,
+          width: 2,
+          depth: depth(at(to)) - 0.35,
+        ));
       }
-      final label = TextPainter(
+      final name = TextPainter(
         text: TextSpan(
           text: const ['x', 'y', 'z'][axis],
           style: TextStyle(
@@ -579,31 +418,184 @@ class SurfacePainter extends CustomPainter {
         ),
         textDirection: TextDirection.ltr,
       )..layout();
-      label
-        ..paint(
-          canvas,
-          project(at(to + 0.95)) - Offset(label.width / 2, label.height / 2),
-        )
-        ..dispose();
+      labels.add((
+        text: name,
+        at:
+            tip +
+            Offset(-forward.dy, forward.dx) * 13 -
+            Offset(name.width / 2, name.height / 2),
+        depth: 0,
+      ));
+    }
+    return (lines, labels);
+  }
+
+  void _paintGraphs(
+    Canvas canvas,
+    Size size,
+    Projection projection,
+    SceneMesh mesh,
+    List<_AxisLine> axisLines,
+    List<_AxisLabel> labels,
+  ) {
+    const meshLineOpacity = 0.35;
+    final count = mesh.vertexCount;
+    final xs = Float32List(count);
+    final ys = Float32List(count);
+    final depths = Float32List(count);
+    projection.projectAll(mesh.positions, xs, ys, depths);
+
+    final corners = mesh.triangles;
+    final edges = model.options.contains(GraphOption.mesh)
+        ? mesh.lines
+        : Int32List(0);
+    final triangleCount = corners.length ~/ 3;
+    final edgeCount = edges.length ~/ 2;
+    final curves = mesh.curves;
+    final curveCount = curves.length ~/ 2;
+    final firstCurve = triangleCount + edgeCount;
+    final firstAxis = firstCurve + curveCount;
+    final itemCount = firstAxis + axisLines.length;
+
+    // Sort by depth with buckets, which is much faster than comparing.
+    const buckets = 4096;
+    const nearest = 1.0;
+    const farthest = 60.0;
+    final bucketOf = Uint16List(itemCount);
+    final starts = Int32List(buckets + 1);
+    void place(int item, double depth) {
+      final share = ((farthest - depth) / (farthest - nearest)).clamp(0.0, 1.0);
+      final bucket = (share * (buckets - 1)).toInt();
+      bucketOf[item] = bucket;
+      starts[bucket + 1]++;
+    }
+
+    for (var i = 0; i < triangleCount; i++) {
+      final (a, b, c) = (
+        corners[i * 3],
+        corners[i * 3 + 1],
+        corners[i * 3 + 2],
+      );
+      place(i, (depths[a] + depths[b] + depths[c]) / 3);
+    }
+    for (var i = 0; i < edgeCount; i++) {
+      final (a, b) = (edges[i * 2], edges[i * 2 + 1]);
+      // Slightly nearer than the triangles on either side of the line.
+      place(triangleCount + i, (depths[a] + depths[b]) / 2 - 0.12);
+    }
+    for (var i = 0; i < curveCount; i++) {
+      final (a, b) = (curves[i * 2], curves[i * 2 + 1]);
+      place(firstCurve + i, (depths[a] + depths[b]) / 2 - 0.3);
+    }
+    for (var i = 0; i < axisLines.length; i++) {
+      place(firstAxis + i, axisLines[i].depth);
+    }
+    for (var i = 0; i < buckets; i++) {
+      starts[i + 1] += starts[i];
+    }
+    final order = Int32List(itemCount);
+    for (var item = 0; item < itemCount; item++) {
+      order[starts[bucketOf[item]]++] = item;
+    }
+
+    final front = scene.front;
+    final back = scene.back;
+    final positions = mesh.positions;
+    final sweep = _sweep;
+    final axisColor = Palette.soft.toARGB32();
+    final triangles = _Triangles(
+      triangleCount + (itemCount - triangleCount) * 2,
+    );
+    labels.sort((a, b) => b.depth.compareTo(a.depth));
+    var nextLabel = 0;
+
+    bool isOffScreen(double a, double b, double limit) =>
+        a < 0 && b < 0 || a > limit && b > limit;
+
+    for (final item in order) {
+      if (nextLabel < labels.length) {
+        final share = 1 - bucketOf[item] / (buckets - 1);
+        final depth = nearest + share * (farthest - nearest);
+        while (nextLabel < labels.length && labels[nextLabel].depth > depth) {
+          triangles.flush(canvas);
+          _paintLabel(canvas, labels[nextLabel++]);
+        }
+      }
+
+      if (item >= firstAxis) {
+        final line = axisLines[item - firstAxis];
+        triangles.addLine(
+          line.from.dx,
+          line.from.dy,
+          line.to.dx,
+          line.to.dy,
+          axisColor,
+          line.width,
+        );
+        continue;
+      }
+      if (item >= firstCurve) {
+        final i = (item - firstCurve) * 2;
+        final (a, b) = (curves[i], curves[i + 1]);
+        if (positions[a * 3] > sweep || positions[b * 3] > sweep) continue;
+        // Solid, except where the whole scene fades out.
+        final alpha = math.min(255, (front[a] >>> 24) * 2.2).round();
+        final color = alpha << 24 | (front[a] & 0xFFFFFF);
+        triangles.addLine(xs[a], ys[a], xs[b], ys[b], color, 3.5);
+        continue;
+      }
+      if (item >= triangleCount) {
+        final i = (item - triangleCount) * 2;
+        final (a, b) = (edges[i], edges[i + 1]);
+        if (positions[a * 3] > sweep || positions[b * 3] > sweep) continue;
+        if (isOffScreen(xs[a], xs[b], size.width) ||
+            isOffScreen(ys[a], ys[b], size.height)) {
+          continue;
+        }
+        final alpha = ((front[a] >>> 24) * meshLineOpacity).round();
+        if (alpha == 0) continue;
+        triangles.addLine(xs[a], ys[a], xs[b], ys[b], alpha << 24, 1.2);
+        continue;
+      }
+
+      final (a, b, c) = (
+        corners[item * 3],
+        corners[item * 3 + 1],
+        corners[item * 3 + 2],
+      );
+      if (positions[a * 3] > sweep ||
+          positions[b * 3] > sweep ||
+          positions[c * 3] > sweep) {
+        continue;
+      }
+      final (ax, ay, bx, by, cx, cy) = (
+        xs[a],
+        ys[a],
+        xs[b],
+        ys[b],
+        xs[c],
+        ys[c],
+      );
+      if (isOffScreen(ax, bx, size.width) && isOffScreen(ax, cx, size.width) ||
+          isOffScreen(ay, by, size.height) &&
+              isOffScreen(ay, cy, size.height)) {
+        continue;
+      }
+      if ((front[a] | front[b] | front[c]) >>> 24 == 0) continue;
+      final cross = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+      // Canvas y grows downward, so the front of a triangle turns negative.
+      final colors = cross < 0 ? front : back;
+      triangles.add(ax, ay, colors[a], bx, by, colors[b], cx, cy, colors[c]);
+    }
+    triangles.flush(canvas);
+    while (nextLabel < labels.length) {
+      _paintLabel(canvas, labels[nextLabel++]);
     }
   }
 
-  bool _isBehindSurface(Direction p, Projection projection) {
-    final eye = projection.eye;
-    final ray = unit(eye.x - p.x, eye.y - p.y, eye.z - p.z);
-    return scene.meshes.any(
-      (mesh) => isBlocked(
-        mesh.heights,
-        p.x,
-        p.y,
-        p.z,
-        ray,
-        step: 0.2,
-        top: scene.heightLimit,
-        maxX: _sweep,
-      ),
-    );
-  }
+  static void _paintLabel(Canvas canvas, _AxisLabel label) => label.text
+    ..paint(canvas, label.at)
+    ..dispose();
 
   @override
   bool shouldRepaint(SurfacePainter oldDelegate) =>
