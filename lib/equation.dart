@@ -46,6 +46,35 @@ class Equation {
 
   /// Throws an [EquationException] if [source] is not a drawable equation.
   factory Equation.parse(String source) {
+    try {
+      return Equation._parse(source);
+    } on EquationException catch (error) {
+      if (error.isIncomplete || !_endsInPartialName(source)) rethrow;
+      throw EquationException(error.message, isIncomplete: true);
+    }
+  }
+
+  /// True when finishing the last name fixes the equation. For example, y = sqr
+  /// contains r, but y = sqrt(0) does not.
+  static bool _endsInPartialName(String source) {
+    final text = source.toLowerCase();
+    for (final name in _longNames) {
+      for (var typed = 1; typed < name.length; typed++) {
+        if (!text.endsWith(name.substring(0, typed))) continue;
+        final rest = name.substring(typed);
+        final argument = _functions.containsKey(name) ? '(0)' : '';
+        try {
+          Equation._parse('$text$rest$argument');
+          return true;
+        } on EquationException catch (error) {
+          if (error.isIncomplete) return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  factory Equation._parse(String source) {
     final sides = source.split('=');
     if (sides.length > 2) {
       throw const EquationException('Use only one = sign');
@@ -81,7 +110,10 @@ class Equation {
       throw const EquationException('Write polar equations as r = f(θ)');
     }
     if (!variables.contains('x') && !variables.contains('y')) {
-      throw const EquationException('Use x, y or r in the equation');
+      throw const EquationException(
+        'Use x, y or r in the equation',
+        isIncomplete: true,
+      );
     }
     final evaluateLeft = left.evaluate;
     final evaluateRight = right.evaluate;
@@ -159,7 +191,8 @@ enum _TokenType { number, name, symbol, end }
 
 typedef _Token = ({_TokenType type, String text});
 
-final RegExp _number = RegExp(r'\d+\.?\d*|\.\d+');
+/// Also matches a final point on its own, as the start of a number like .5
+final RegExp _number = RegExp(r'\d+\.?\d*|\.\d+|\.$');
 final RegExp _letter = RegExp('[a-z]');
 
 List<_Token> _tokenize(String source) {
@@ -278,6 +311,12 @@ class _Parser {
       case _TokenType.symbol:
         throw EquationException('Something is missing before ${token.text}');
       case _TokenType.number:
+        if (token.text == '.') {
+          throw const EquationException(
+            'The number is not finished',
+            isIncomplete: true,
+          );
+        }
         _position++;
         final value = double.parse(token.text);
         return _Expression((_) => value, const {});
