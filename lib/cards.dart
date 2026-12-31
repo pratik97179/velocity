@@ -637,6 +637,7 @@ class ViewCard extends StatelessWidget {
           GraphOption.colour,
           GraphOption.shadow,
           GraphOption.mesh,
+          GraphOption.numbers,
           GraphOption.handles,
         ];
 

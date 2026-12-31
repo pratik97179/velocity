@@ -8,23 +8,52 @@ import 'palette.dart';
 
 /// Which part of the 2D graph is visible.
 class PlaneView {
-  const PlaneView({this.center = Offset.zero, this.zoomX = 1, this.zoomY = 1});
+  const PlaneView({this.center = Offset.zero, this.zoom = 1});
 
-  static const double minZoom = 0.1;
-  static const double maxZoom = 20;
+  /// Far enough to feel endless, while numbers stay accurate.
+  static const double minZoom = 1e-6;
+  static const double maxZoom = 1e6;
 
   /// Graph coordinates shown at the middle of the stage.
   final Offset center;
-  final double zoomX;
-  final double zoomY;
+
+  /// Shared by both axes, so graphs keep their true proportions.
+  final double zoom;
+}
+
+/// Smallest 1, 2 or 5 times a power of ten that is at least [minimum].
+double gridStep(double minimum) {
+  final magnitude = math
+      .pow(10, (math.log(minimum) / math.ln10).floor())
+      .toDouble();
+  for (final multiple in const [1, 2, 5]) {
+    if (multiple * magnitude >= minimum) return multiple * magnitude;
+  }
+  return 10 * magnitude;
+}
+
+/// The number at grid line [index], ready to paint.
+TextPainter gridLabel(int index, double step, double fontSize) {
+  // The small offset absorbs rounding error at exact powers of ten.
+  final exponent = (math.log(step) / math.ln10 + 1e-9).floor();
+  return TextPainter(
+    text: TextSpan(
+      text: (index * step).toStringAsFixed(math.max(0, -exponent)),
+      style: TextStyle(
+        fontFamily: 'Console',
+        fontSize: fontSize,
+        color: Palette.dim,
+      ),
+    ),
+    textDirection: TextDirection.ltr,
+  )..layout();
 }
 
 /// Converts between graph units and canvas pixels. The [stage] is the part of
 /// the canvas that no card covers.
 class PlaneTransform {
   PlaneTransform(this.size, this.stage, this.view)
-    : scaleX = _fit(stage) * view.zoomX,
-      scaleY = _fit(stage) * view.zoomY;
+    : scale = _fit(stage) * view.zoom;
 
   static double _fit(Rect stage) =>
       math.max(math.min(stage.width, stage.height * 1.15), 1) / 8.6;
@@ -33,19 +62,18 @@ class PlaneTransform {
   final Rect stage;
   final PlaneView view;
 
-  /// Pixels per unit along each axis.
-  final double scaleX;
-  final double scaleY;
+  /// Pixels per unit.
+  final double scale;
 
   // Canvas y grows downward, so graph y is flipped.
   Offset toCanvas(Offset point) => Offset(
-    stage.center.dx + (point.dx - view.center.dx) * scaleX,
-    stage.center.dy - (point.dy - view.center.dy) * scaleY,
+    stage.center.dx + (point.dx - view.center.dx) * scale,
+    stage.center.dy - (point.dy - view.center.dy) * scale,
   );
 
   Offset toGraph(Offset point) => Offset(
-    view.center.dx + (point.dx - stage.center.dx) / scaleX,
-    view.center.dy - (point.dy - stage.center.dy) / scaleY,
+    view.center.dx + (point.dx - stage.center.dx) / scale,
+    view.center.dy - (point.dy - stage.center.dy) / scale,
   );
 
   /// The visible part of the graph. Its top is the smallest y.
@@ -94,11 +122,12 @@ class PlaneCurve {
   final double start;
   final double end;
 
-  static const double _speedStep = 1e-4;
-
   /// Distance travelled per unit of input.
-  double speedAt(double input) =>
-      (pointAt(input + _speedStep) - pointAt(input)).distance / _speedStep;
+  double speedAt(double input) {
+    // Small compared with the visible part, however far that is zoomed in.
+    final step = math.min(1e-4, (end - start) * 1e-5);
+    return (pointAt(input + step) - pointAt(input)).distance / step;
+  }
 
   double inputAt(double progress) => start + (end - start) * progress;
 
@@ -315,17 +344,16 @@ class PlanePainter extends CustomPainter {
     final size = transform.size;
     final bounds = transform.bounds;
     final origin = transform.toCanvas(Offset.zero);
-    final stepX = _gridStep(transform.scaleX);
-    final stepY = _gridStep(transform.scaleY);
+    final step = gridStep(_minCell / transform.scale);
 
     // Grid lines are numbered from the origin: line i is at i times the step.
     final columns = [
-      for (var i = (bounds.left / stepX).ceil(); i * stepX <= bounds.right; i++)
-        (i, transform.toCanvas(Offset(i * stepX, 0)).dx),
+      for (var i = (bounds.left / step).ceil(); i * step <= bounds.right; i++)
+        (i, transform.toCanvas(Offset(i * step, 0)).dx),
     ];
     final rows = [
-      for (var i = (bounds.top / stepY).ceil(); i * stepY <= bounds.bottom; i++)
-        (i, transform.toCanvas(Offset(0, i * stepY)).dy),
+      for (var i = (bounds.top / step).ceil(); i * step <= bounds.bottom; i++)
+        (i, transform.toCanvas(Offset(0, i * step)).dy),
     ];
 
     if (model.options.contains(GraphOption.grid)) {
@@ -353,22 +381,28 @@ class PlanePainter extends CustomPainter {
 
     if (!model.options.contains(GraphOption.numbers)) return;
     // Numbers stay on the stage when their axis is off screen.
-    for (final (i, x) in columns) {
-      if (i == 0) continue;
-      final label = _label(i, stepX);
-      // Wide numbers are shown on every second line.
-      if (i.isEven || label.width + 2 * _labelGap < stepX * transform.scaleX) {
-        final y = (origin.dy + _labelGap).clamp(
-          stage.top,
-          math.max(stage.top, stage.bottom - label.height),
-        );
-        label.paint(canvas, Offset(x - label.width / 2, y.toDouble()));
-      }
+    // Long numbers skip lines, so they never run into each other.
+    var widest = 0.0;
+    for (final (i, _) in [?columns.firstOrNull, ?columns.lastOrNull]) {
+      final label = gridLabel(i, step, labelSize);
+      widest = math.max(widest, label.width);
       label.dispose();
+    }
+    final every = ((widest + 2 * _labelGap) / (step * transform.scale)).ceil();
+    for (final (i, x) in columns) {
+      if (i == 0 || i % every != 0) continue;
+      final label = gridLabel(i, step, labelSize);
+      final y = math.max(
+        stage.top,
+        math.min(origin.dy + _labelGap, stage.bottom - label.height),
+      );
+      label
+        ..paint(canvas, Offset(x - label.width / 2, y))
+        ..dispose();
     }
     for (final (i, y) in rows) {
       if (i == 0) continue;
-      final label = _label(i, stepY);
+      final label = gridLabel(i, step, labelSize);
       final x = (origin.dx - label.width - _labelGap).clamp(
         _labelGap,
         size.width - label.width - _labelGap,
@@ -376,34 +410,6 @@ class PlanePainter extends CustomPainter {
       label.paint(canvas, Offset(x, y - label.height / 2));
       label.dispose();
     }
-  }
-
-  /// Smallest 1, 2 or 5 times a power of ten that keeps cells readable.
-  static double _gridStep(double scale) {
-    final minStep = _minCell / scale;
-    final magnitude = math
-        .pow(10, (math.log(minStep) / math.ln10).floor())
-        .toDouble();
-    for (final multiple in const [1, 2, 5]) {
-      if (multiple * magnitude >= minStep) return multiple * magnitude;
-    }
-    return 10 * magnitude;
-  }
-
-  TextPainter _label(int index, double step) {
-    // The small offset absorbs rounding error at exact powers of ten.
-    final exponent = (math.log(step) / math.ln10 + 1e-9).floor();
-    return TextPainter(
-      text: TextSpan(
-        text: (index * step).toStringAsFixed(math.max(0, -exponent)),
-        style: TextStyle(
-          fontFamily: 'Console',
-          fontSize: labelSize,
-          color: Palette.dim,
-        ),
-      ),
-      textDirection: TextDirection.ltr,
-    )..layout();
   }
 
   @override

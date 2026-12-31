@@ -40,18 +40,13 @@ class GraphStage extends StatefulWidget {
 class _GraphStageState extends State<GraphStage> {
   final ValueNotifier<PlaneView> _view = ValueNotifier(const PlaneView());
   final ValueNotifier<Camera> _camera = ValueNotifier(const Camera());
-  late final SurfaceScene _scene = SurfaceScene(widget.model);
-
-  /// Fingers currently on the graph, by pointer id.
-  final Map<int, Offset> _fingers = {};
+  final ValueNotifier<double> _solidZoom = ValueNotifier(1);
+  late final SurfaceScene _scene = SurfaceScene(widget.model, _solidZoom);
   late Size _size;
 
   // Captured when a drag or pinch starts.
-  late PlaneView _startView;
-  late double _startDistance;
+  late double _startZoom;
   late Offset _grabbedPoint;
-  bool _scalesX = true;
-  bool _scalesY = true;
 
   List<GraphHandle> _handles = const [];
   GraphHandle? _dragged;
@@ -85,6 +80,7 @@ class _GraphStageState extends State<GraphStage> {
     _scene.dispose();
     _view.dispose();
     _camera.dispose();
+    _solidZoom.dispose();
     super.dispose();
   }
 
@@ -115,9 +111,10 @@ class _GraphStageState extends State<GraphStage> {
         for (var x = -4.5; x <= 4.5; x += 0.75)
           for (var y = -4.5; y <= 4.5; y += 0.75)
             (values) {
-              values[xIndex] = x;
-              values[yIndex] = y;
-              final z = equation.evaluate(values);
+              final zoom = _camera.value.zoom;
+              values[xIndex] = x / zoom;
+              values[yIndex] = y / zoom;
+              final z = equation.evaluate(values) * zoom;
               return z.abs() <= Scene.maxHeight
                   ? _projection.project(x, y, z)
                   : null;
@@ -146,65 +143,46 @@ class _GraphStageState extends State<GraphStage> {
 
   void _onScaleStart(ScaleStartDetails details) {
     widget.onMovingChanged(true);
-    _startView = _view.value;
-    _startDistance = _camera.value.distance;
+    _startZoom = _isFlat ? _view.value.zoom : _camera.value.zoom;
     _grabbedPoint = _transform.toGraph(details.localFocalPoint);
-
-    // The direction of a pinch picks the axis. A diagonal pinch scales both,
-    // as does a trackpad pinch, which reports no finger positions.
-    _scalesX = true;
-    _scalesY = true;
-    if (_fingers.length > 1) {
-      final xs = _fingers.values.map((finger) => finger.dx);
-      final ys = _fingers.values.map((finger) => finger.dy);
-      final spreadX = xs.reduce(math.max) - xs.reduce(math.min);
-      final spreadY = ys.reduce(math.max) - ys.reduce(math.min);
-      _scalesX = spreadY < 2 * spreadX;
-      _scalesY = spreadX < 2 * spreadY;
-    }
   }
 
   void _onScaleUpdate(ScaleUpdateDetails details) {
+    final zoom = _startZoom * details.scale;
     if (_isFlat) {
-      _movePlane(
-        details.localFocalPoint,
-        _scalesX ? _startView.zoomX * details.scale : _startView.zoomX,
-        _scalesY ? _startView.zoomY * details.scale : _startView.zoomY,
-      );
+      _movePlane(details.localFocalPoint, zoom);
       return;
     }
-    final camera = _camera.value;
     // Two fingers only zoom, because they rarely move evenly.
-    final turn = details.pointerCount > 1
-        ? Offset.zero
-        : details.focalPointDelta;
+    final isPinch = details.pointerCount > 1;
+    _moveCamera(isPinch ? Offset.zero : details.focalPointDelta, zoom);
+  }
+
+  void _moveCamera(Offset turn, double zoom) {
+    final camera = _camera.value;
     _camera.value = Camera(
       yaw: camera.yaw - turn.dx * 0.008,
       pitch: (camera.pitch + turn.dy * 0.006).clamp(
         Camera.minPitch,
         Camera.maxPitch,
       ),
-      distance: (_startDistance / details.scale).clamp(
-        Camera.minDistance,
-        Camera.maxDistance,
-      ),
+      zoom: zoom.clamp(Camera.minZoom, Camera.maxZoom),
     );
+    _solidZoom.value = _camera.value.zoom;
   }
 
   /// Zooms while keeping the grabbed point under the fingers.
-  void _movePlane(Offset focalPoint, double zoomX, double zoomY) {
+  void _movePlane(Offset focalPoint, double zoom) {
     final center = _view.value.center;
-    zoomX = zoomX.clamp(PlaneView.minZoom, PlaneView.maxZoom);
-    zoomY = zoomY.clamp(PlaneView.minZoom, PlaneView.maxZoom);
+    zoom = zoom.clamp(PlaneView.minZoom, PlaneView.maxZoom);
     final underFingers = PlaneTransform(
       _size,
       widget.stage,
-      PlaneView(center: center, zoomX: zoomX, zoomY: zoomY),
+      PlaneView(center: center, zoom: zoom),
     ).toGraph(focalPoint);
     _view.value = PlaneView(
       center: center + _grabbedPoint - underFingers,
-      zoomX: zoomX,
-      zoomY: zoomY,
+      zoom: zoom,
     );
   }
 
@@ -213,21 +191,9 @@ class _GraphStageState extends State<GraphStage> {
     final factor = math.exp(-event.scrollDelta.dy * 0.0016);
     if (_isFlat) {
       _grabbedPoint = _transform.toGraph(event.localPosition);
-      _movePlane(
-        event.localPosition,
-        _view.value.zoomX * factor,
-        _view.value.zoomY * factor,
-      );
+      _movePlane(event.localPosition, _view.value.zoom * factor);
     } else {
-      final camera = _camera.value;
-      _camera.value = Camera(
-        yaw: camera.yaw,
-        pitch: camera.pitch,
-        distance: (camera.distance / factor).clamp(
-          Camera.minDistance,
-          Camera.maxDistance,
-        ),
-      );
+      _moveCamera(Offset.zero, _camera.value.zoom * factor);
     }
   }
 
@@ -236,6 +202,7 @@ class _GraphStageState extends State<GraphStage> {
       _view.value = const PlaneView();
     } else {
       _camera.value = const Camera();
+      _solidZoom.value = _camera.value.zoom;
     }
   }
 
@@ -248,10 +215,6 @@ class _GraphStageState extends State<GraphStage> {
           fit: StackFit.expand,
           children: [
             Listener(
-              onPointerDown: (e) => _fingers[e.pointer] = e.localPosition,
-              onPointerMove: (e) => _fingers[e.pointer] = e.localPosition,
-              onPointerUp: (e) => _fingers.remove(e.pointer),
-              onPointerCancel: (e) => _fingers.remove(e.pointer),
               onPointerSignal: _onPointerSignal,
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,

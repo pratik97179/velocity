@@ -20,7 +20,7 @@ Type an equation and Velocity traces it in 2D or 3D, coloured by speed, so you c
 | Tap the ring | Play or pause |
 | Drag around the ring | Move through the drawing |
 | Drag the graph | Move it in 2D, turn it in 3D |
-| Pinch | Zoom. In 2D, a sideways or upright pinch scales only that axis |
+| Pinch | Zoom in or out |
 | Double tap the graph | Reset the view |
 | Tap a small drawing, or swipe the equation on a phone | Switch equation |
 | Tap the eye | Show or hide a graph |

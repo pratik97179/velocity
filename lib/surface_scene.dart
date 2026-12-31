@@ -7,7 +7,8 @@ import 'equation.dart';
 import 'graph_model.dart';
 import 'palette.dart';
 
-/// Size of the 3D scene, in graph units.
+/// Size of the 3D scene, in scene units. Zooming sets how much of the graph
+/// fits into it.
 abstract final class Scene {
   /// Surfaces cover -extent to extent in x and y.
   static const double extent = 5;
@@ -173,105 +174,136 @@ SceneLight _traceLight(List<Float64List> surfaces) {
 
 /// Steepness of a surface along x and y at a grid point.
 ({double x, double y}) slopeAt(Float64List heights, int i, int j) {
-  final centre = heights[j * Scene.points + i];
-  double along(int di, int dj) {
-    double read(int sign) {
-      final column = i + di * sign;
-      final row = j + dj * sign;
-      if (column < 0 || row < 0 || column > Scene.cells || row > Scene.cells) {
-        return double.nan;
-      }
-      return heights[row * Scene.points + column];
-    }
+  final k = j * Scene.points + i;
+  final height = heights[k];
+  return (
+    x: _slope(
+      i > 0 ? heights[k - 1] : double.nan,
+      height,
+      i < Scene.cells ? heights[k + 1] : double.nan,
+    ),
+    y: _slope(
+      j > 0 ? heights[k - Scene.points] : double.nan,
+      height,
+      j < Scene.cells ? heights[k + Scene.points] : double.nan,
+    ),
+  );
+}
 
-    final before = read(-1);
-    final after = read(1);
-    if (before.isNaN && after.isNaN) return 0;
-    if (before.isNaN) return (after - centre) / Scene.cell;
-    if (after.isNaN) return (centre - before) / Scene.cell;
-    return (after - before) / (2 * Scene.cell);
+/// Slope through a point, using whichever of its neighbours exist.
+double _slope(double before, double at, double after) {
+  if (before.isNaN) return after.isNaN ? 0 : (after - at) / Scene.cell;
+  if (after.isNaN) return (at - before) / Scene.cell;
+  return (after - before) / (2 * Scene.cell);
+}
+
+/// Shades surface points. Works from tables, because every point is shaded again
+/// on each frame of a zoom.
+abstract final class _Shading {
+  static const int _shades = 256;
+  static const int _levels = 1024;
+
+  /// Red, green and blue of every speed colour, then of the plain colour.
+  ///
+  /// Light adds up correctly only on linear values, not on stored ones.
+  static final Float32List _base = Float32List.fromList([
+    for (var i = 0; i <= _shades; i++)
+      for (final value in _channels(
+        i < _shades
+            ? Palette.speedAt(i / (_shades - 1))
+            : const Color(0xFFBFC8DA),
+      ))
+        math.pow(value, 1.45).toDouble(),
+  ]);
+
+  static final Uint8List _output = Uint8List.fromList([
+    for (var i = 0; i <= _levels; i++)
+      (math.pow(i / _levels, 0.92) * 255).round(),
+  ]);
+
+  static List<double> _channels(Color color) => [color.r, color.g, color.b];
+
+  static int shadeAt(double position) => (position * (_shades - 1)).round();
+  static const int plain = _shades;
+
+  /// The ARGB colour of a point. [up] is how far it faces upwards, and [sky] and
+  /// [sun] are how much of each light reaches it.
+  static int lit(int shade, double up, double sky, double sun) {
+    final mix = up * 0.5 + 0.5;
+    final k = shade * 3;
+    final ambient = sky * 0.9;
+    final red = _base[k] * ((0.30 + 0.20 * mix) * ambient + 1.05 * sun);
+    final green = _base[k + 1] * ((0.27 + 0.31 * mix) * ambient + 0.98 * sun);
+    final blue = _base[k + 2] * ((0.30 + 0.42 * mix) * ambient + 0.86 * sun);
+    return 0xFF000000 | _byte(red) << 16 | _byte(green) << 8 | _byte(blue);
   }
 
-  return (x: along(1, 0), y: along(0, 1));
+  static int _byte(double value) =>
+      _output[value >= 1 ? _levels : (value * _levels).toInt()];
 }
 
 /// A surface ready to draw: heights, plus a colour for each side of each point.
 class SurfaceMesh {
-  SurfaceMesh._(this.heights, this._light, Set<GraphOption> options)
+  SurfaceMesh._(this.heights, Light light, Set<GraphOption> options)
     : above = Int32List(heights.length),
       below = Int32List(heights.length) {
-    final slopes = [
-      for (var k = 0; k < heights.length; k++)
-        slopeAt(heights, k % Scene.points, k ~/ Scene.points),
-    ];
-    final steepness = [
-      for (var k = 0; k < heights.length; k++)
-        heights[k].isNaN
-            ? double.nan
-            : math.sqrt(slopes[k].x * slopes[k].x + slopes[k].y * slopes[k].y),
-    ];
-    final scale = SpeedScale(steepness);
+    final count = heights.length;
+    final slopeX = Float64List(count);
+    final slopeY = Float64List(count);
+    final steepness = Float64List(count);
+    for (var k = 0; k < count; k++) {
+      if (heights[k].isNaN) {
+        steepness[k] = double.nan;
+        continue;
+      }
+      final slope = slopeAt(heights, k % Scene.points, k ~/ Scene.points);
+      slopeX[k] = slope.x;
+      slopeY[k] = slope.y;
+      steepness[k] = math.sqrt(slope.x * slope.x + slope.y * slope.y);
+    }
+    // A fifth of the points is plenty to find the slowest and fastest.
+    final scale = SpeedScale([for (var k = 0; k < count; k += 5) steepness[k]]);
     final hasColour = options.contains(GraphOption.colour);
     final hasShadow = options.contains(GraphOption.shadow);
-    for (var k = 0; k < heights.length; k++) {
+    for (var k = 0; k < count; k++) {
       if (heights[k].isNaN) continue;
-      final normal = unit(-slopes[k].x, -slopes[k].y, 1);
-      final base = hasColour
-          ? Palette.speedAt(scale(steepness[k]))
-          : const Color(0xFFBFC8DA);
-      final facing = math.max(
-        0.0,
-        normal.x * sunDirection.x +
-            normal.y * sunDirection.y +
-            normal.z * sunDirection.z,
+      final up = 1 / math.sqrt(1 + steepness[k] * steepness[k]);
+      final facing =
+          up *
+          (sunDirection.z -
+              slopeX[k] * sunDirection.x -
+              slopeY[k] * sunDirection.y);
+      final shade = hasColour
+          ? _Shading.shadeAt(scale(steepness[k]))
+          : _Shading.plain;
+      above[k] = _Shading.lit(
+        shade,
+        up,
+        hasShadow ? light.sky[k] : 1,
+        facing <= 0 ? 0 : facing * (hasShadow ? light.sun[k] : 1),
       );
-      above[k] = _lit(
-        base,
-        up: normal.z,
-        sky: hasShadow ? _light.sky[k] : 1,
-        sun: facing * (hasShadow ? _light.sun[k] : 1),
-      );
-      below[k] = _lit(base, up: -normal.z, sky: 0.45, sun: 0);
+      below[k] = _Shading.lit(shade, -up, 0.45, 0);
     }
   }
 
   final Float64List heights;
-  final Light _light;
 
   /// ARGB colours seen from above and from below.
   final Int32List above;
   final Int32List below;
-
-  static int _lit(
-    Color base, {
-    required double up,
-    required double sky,
-    required double sun,
-  }) {
-    final mix = up * 0.5 + 0.5;
-    int channel(double value, double low, double high, double sunTint) {
-      final light = (low + (high - low) * mix) * sky * 0.9 + sunTint * sun;
-      // Light adds up correctly only on linear values, not on stored ones.
-      final lit = math.pow(value, 1.45) * light;
-      return (math.pow(lit.clamp(0.0, 1.0), 0.92) * 255).round();
-    }
-
-    return 0xFF000000 |
-        channel(base.r, 0.30, 0.50, 1.05) << 16 |
-        channel(base.g, 0.27, 0.58, 0.98) << 8 |
-        channel(base.b, 0.30, 0.72, 0.86);
-  }
 }
 
 /// Turns the visible surfaces of a [GraphModel] into meshes.
 class SurfaceScene extends ChangeNotifier {
-  SurfaceScene(this._model) {
+  /// [zoom] is the number of scene units per graph unit.
+  SurfaceScene(this._model, this._zoom) {
     _model.addListener(_update);
-    _update();
+    _zoom.addListener(_update);
   }
 
   final GraphModel _model;
-  List<SurfaceMesh> meshes = const [];
+  final ValueListenable<double> _zoom;
+  List<SurfaceMesh> _meshes = const [];
   Light floor = Light(Scene.floorPoints * Scene.floorPoints);
 
   List<Float64List> _heights = const [];
@@ -279,8 +311,25 @@ class SurfaceScene extends ChangeNotifier {
   bool _isTracing = false;
   bool _isDisposed = false;
 
+  bool _isStale = true;
+
+  /// Rebuilt only when read, so several changes within one frame cost no more
+  /// than one.
+  List<SurfaceMesh> get meshes {
+    if (_isStale) {
+      _isStale = false;
+      _refresh();
+    }
+    return _meshes;
+  }
+
   void _update() {
     if (_model.space != GraphSpace.solid) return;
+    _isStale = true;
+    notifyListeners();
+  }
+
+  void _refresh() {
     final heights = [
       for (final item in _model.items)
         if (item.isDrawn) _sample(item.equation!),
@@ -305,11 +354,12 @@ class SurfaceScene extends ChangeNotifier {
     final values = _model.values;
     final x = variableIndex('x');
     final y = variableIndex('y');
+    final zoom = _zoom.value;
     final heights = Float64List(Scene.points * Scene.points);
     for (var k = 0; k < heights.length; k++) {
-      values[x] = Scene.coordinate(k % Scene.points);
-      values[y] = Scene.coordinate(k ~/ Scene.points);
-      final height = equation.evaluate(values);
+      values[x] = Scene.coordinate(k % Scene.points) / zoom;
+      values[y] = Scene.coordinate(k ~/ Scene.points) / zoom;
+      final height = equation.evaluate(values) * zoom;
       heights[k] = height.abs() <= Scene.maxHeight ? height : double.nan;
     }
     return heights;
@@ -335,23 +385,24 @@ class SurfaceScene extends ChangeNotifier {
         _lights = light.surfaces;
         floor = light.floor;
         _rebuild();
+        notifyListeners();
       }
     } while (!identical(traced, _heights));
     _isTracing = false;
   }
 
   void _rebuild() {
-    meshes = [
+    _meshes = [
       for (var i = 0; i < _heights.length; i++)
         SurfaceMesh._(_heights[i], _lights[i], _model.options),
     ];
-    notifyListeners();
   }
 
   @override
   void dispose() {
     _isDisposed = true;
     _model.removeListener(_update);
+    _zoom.removeListener(_update);
     super.dispose();
   }
 }

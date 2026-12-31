@@ -6,28 +6,31 @@ import 'package:flutter/material.dart';
 
 import 'graph_model.dart';
 import 'palette.dart';
+import 'plane_painter.dart';
 import 'surface_scene.dart';
 
 /// Where the 3D scene is seen from.
 class Camera {
-  const Camera({this.yaw = -0.95, this.pitch = 0.5, this.distance = 25});
+  const Camera({this.yaw = -0.95, this.pitch = 0.5, this.zoom = 1});
 
   static const double minPitch = 0.04;
   static const double maxPitch = 1.45;
-  static const double minDistance = 10;
-  static const double maxDistance = 60;
+  static const double minZoom = 1e-4;
+  static const double maxZoom = 1e4;
 
   final double yaw;
   final double pitch;
-  final double distance;
+
+  /// Scene units per graph unit. The scene keeps its size, so zooming out shows
+  /// more of the graph instead of a smaller one.
+  final double zoom;
 }
 
 /// Projects scene points onto the canvas.
 class Projection {
   Projection(Camera camera, Rect stage)
     : centre = stage.center,
-      _scale = 1.55 * math.min(stage.width, stage.height * 1.05),
-      _distance = camera.distance {
+      _scale = 1.55 * math.min(stage.width, stage.height * 1.05) {
     final cosYaw = math.cos(camera.yaw);
     final sinYaw = math.sin(camera.yaw);
     final cosPitch = math.cos(camera.pitch);
@@ -44,7 +47,7 @@ class Projection {
 
   final Offset centre;
   final double _scale;
-  final double _distance;
+  static const double _distance = 25;
 
   /// Direction from the scene to the camera.
   late final Direction _back;
@@ -54,6 +57,21 @@ class Projection {
 
   double depth(double x, double y, double z) =>
       _distance - (x * _back.x + y * _back.y + z * _back.z);
+
+  /// Writes a point straight into [xs] and [ys], for the thousands of points on
+  /// a surface.
+  void projectInto(
+    Float32List xs,
+    Float32List ys,
+    int k,
+    double x,
+    double y,
+    double z,
+  ) {
+    final scale = _scale / depth(x, y, z);
+    xs[k] = centre.dx + (x * _right.x + y * _right.y) * scale;
+    ys[k] = centre.dy - (x * _up.x + y * _up.y + z * _up.z) * scale;
+  }
 
   Offset project(double x, double y, double z) {
     final scale = _scale / depth(x, y, z);
@@ -189,14 +207,22 @@ class SurfacePainter extends CustomPainter {
       ? double.infinity
       : -Scene.extent + 2 * Scene.extent * progress.value;
 
+  /// Graph units between two axis ticks.
+  double get _tickStep => gridStep(0.999 / camera.value.zoom);
+
+  /// Scene units between two axis ticks.
+  double get _tickSpacing => _tickStep * camera.value.zoom;
+
   @override
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty || stage.isEmpty) return;
     canvas.clipRect(Offset.zero & size);
+    // Bring the scene up to date before any part of it is drawn.
+    final meshes = scene.meshes;
     final projection = Projection(camera.value, stage);
     _paintFloor(canvas, projection);
     _paintAxes(canvas, projection, isHidden: true);
-    _paintSurfaces(canvas, projection);
+    _paintSurfaces(canvas, projection, meshes);
     _paintAxes(canvas, projection, isHidden: false);
   }
 
@@ -263,13 +289,19 @@ class SurfacePainter extends CustomPainter {
     vertices.dispose();
 
     final paint = Paint()..strokeWidth = 1;
-    final limit = Scene.floorExtent.floor();
+    final spacing = _tickSpacing;
+    final limit = (Scene.floorExtent / spacing).floor();
     for (var line = -limit; line <= limit; line++) {
       for (var from = -limit; from < limit; from++) {
-        final opacity = 0.22 * _floorFade(line.toDouble(), from + 0.5);
+        final opacity =
+            0.22 * _floorFade(line * spacing, (from + 0.5) * spacing);
         if (opacity < 0.01) continue;
         paint.color = Palette.soft.withValues(alpha: opacity);
-        final (a, b, c) = (line.toDouble(), from.toDouble(), from + 1.0);
+        final (a, b, c) = (
+          line * spacing,
+          from * spacing,
+          (from + 1) * spacing,
+        );
         canvas
           ..drawLine(
             projection.project(a, b, Scene.floorHeight),
@@ -291,8 +323,11 @@ class SurfacePainter extends CustomPainter {
     return t * t * (3 - 2 * t);
   }
 
-  void _paintSurfaces(Canvas canvas, Projection projection) {
-    final meshes = scene.meshes;
+  void _paintSurfaces(
+    Canvas canvas,
+    Projection projection,
+    List<SurfaceMesh> meshes,
+  ) {
     if (meshes.isEmpty) return;
     const points = Scene.points;
     final sweep = _sweep;
@@ -317,13 +352,14 @@ class SurfacePainter extends CustomPainter {
               if (column < i) {
                 z += (mesh.heights[k - 1] - z) * (i - column);
               }
-              final point = projection.project(
+              projection.projectInto(
+                result.x,
+                result.y,
+                k,
                 -Scene.extent + column * Scene.cell,
                 Scene.coordinate(j),
                 z,
               );
-              result.x[k] = point.dx;
-              result.y[k] = point.dy;
             }
           }
           return result;
@@ -466,9 +502,14 @@ class SurfacePainter extends CustomPainter {
       }
 
       if (isHidden) continue;
-      for (var tick = -5; tick <= 5; tick++) {
-        final p = at(tick.toDouble());
-        if (tick == 0 || p.z < Scene.floorHeight || p.z > 4) continue;
+      final spacing = _tickSpacing;
+      for (
+        var tick = (from / spacing).ceil();
+        tick * spacing < to - 0.2;
+        tick++
+      ) {
+        if (tick == 0) continue;
+        final p = at(tick * spacing);
         if (_isBehindSurface(p, projection)) continue;
         // Ticks are short and upright, or level on the upright axis.
         final (dx, dz) = axis == 2 ? (0.09, 0.0) : (0.0, 0.09);
@@ -477,6 +518,14 @@ class SurfacePainter extends CustomPainter {
           projection.project(p.x + dx, p.y, p.z + dz),
           paint,
         );
+        if (!model.options.contains(GraphOption.numbers)) continue;
+        final number = gridLabel(tick, _tickStep, labelSize);
+        final beside = axis == 2
+            ? Offset(-number.width - 7, -number.height / 2)
+            : Offset(-number.width / 2, 6);
+        number
+          ..paint(canvas, project(p) + beside)
+          ..dispose();
       }
       final tip = project(at(to + 0.45));
       final base = project(at(to));
