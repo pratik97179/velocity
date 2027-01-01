@@ -133,7 +133,7 @@ class Projection {
   Offset project(double x, double y, double z) {
     final scale = _scale / depth(x, y, z);
     return Offset(
-      _centre.dx + (x * _right.x + y * _right.y) * scale,
+      _centre.dx + (x * _right.x + y * _right.y + z * _right.z) * scale,
       _centre.dy - (x * _up.x + y * _up.y + z * _up.z) * scale,
     );
   }
@@ -153,7 +153,7 @@ class Projection {
       final away = depth(x, y, z);
       final scale = _scale / away;
       depths[k] = away;
-      xs[k] = _centre.dx + (x * _right.x + y * _right.y) * scale;
+      xs[k] = _centre.dx + (x * _right.x + y * _right.y + z * _right.z) * scale;
       ys[k] = _centre.dy - (x * _up.x + y * _up.y + z * _up.z) * scale;
     }
   }
