@@ -53,6 +53,10 @@ their `note`.
   thread. At 120 Hz each has 8.3 ms per frame.
 - **Wait for a new 3D graph** is the time from a change until the graph that
   includes it is on screen. Frames can be smooth while this is long.
+- **Wait for new 2D lines** is the same for 2D graphs that are not simple curves.
+  Until then the previous lines move with the graph.
+- **Drawing 2D lines** included finding them in results from before
+  **Finding 2D lines** was measured.
 - **SLOWER** or **faster** means that the median changed by more than 10% and by
   more than twice the difference between repeated runs.
 - The timeline of the latest run is in `build/benchmark/`. Open it at

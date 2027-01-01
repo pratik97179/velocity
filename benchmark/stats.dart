@@ -13,6 +13,9 @@ const Map<String, String> measures = {
   'wait.p50': 'Typical wait for a new 3D graph (ms)',
   'wait.p90': 'Long wait for a new 3D graph (ms)',
   'build.p50': 'Building a 3D graph (ms)',
+  'wait2d.p50': 'Typical wait for new 2D lines (ms)',
+  'wait2d.p90': 'Long wait for new 2D lines (ms)',
+  'build2d.p50': 'Finding 2D lines (ms)',
   'contours.p50': 'Drawing 2D lines of one graph (ms)',
   'parse.p90': 'Reading an equation (ms)',
   'touch.p99': 'Touches handled late (ms)',
@@ -60,6 +63,8 @@ Map<String, double> summarize(
   add('raster', raster, [50, 90, 99]);
   add('wait', durations(timeline, '3D wait'), [50, 90]);
   add('build', durations(timeline, '3D build'), [50, 90]);
+  add('wait2d', durations(timeline, '2D wait'), [50, 90]);
+  add('build2d', durations(timeline, '2D build'), [50, 90]);
   add('contours', durations(timeline, '2D contours'), [50, 90]);
   add('parse', durations(timeline, 'Parse equation'), [50, 90]);
   add('touch', _milliseconds(replay['late']), [50, 99]);
