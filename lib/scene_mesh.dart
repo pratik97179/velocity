@@ -12,14 +12,44 @@ import 'plane_painter.dart';
 abstract final class Scene {
   /// Graphs cover -extent to extent in x and y, and fade out before the edge.
   static const double extent = 10;
-  static const double cell = 0.25;
-  static const int cells = 80;
-  static const int cellsPerUnit = 4;
+}
+
+/// How finely graphs are sampled.
+enum SceneDetail {
+  /// Quick to build and draw, for a scene that moves.
+  light(cellsPerUnit: 2, maxLines: 85, maxPoints: 24000),
+
+  /// For a scene at rest.
+  full(cellsPerUnit: 4, maxLines: 170, maxPoints: 120000);
+
+  const SceneDetail({
+    required this.cellsPerUnit,
+    required this.maxLines,
+    required this.maxPoints,
+  });
+
+  final int cellsPerUnit;
+
+  /// Most grid lines along one side of a surface.
+  final int maxLines;
+
+  /// Shapes with more points than this are cut off, so they fit in memory.
+  final int maxPoints;
+
+  double get cell => 1 / cellsPerUnit;
+
+  /// Cells along one side of the scene.
+  int get cells => 2 * Scene.extent.toInt() * cellsPerUnit;
 }
 
 /// Everything drawn in 3D, as triangles that share their corner points.
 class SceneMesh {
-  SceneMesh(List<Equation> equations, this._context) {
+  /// [solids] has the parts of each equation that is a solid shape.
+  SceneMesh(
+    List<Equation> equations,
+    this._context, {
+    required Map<Equation, List<SolidPart>> solids,
+  }) {
     for (final equation in equations) {
       final firstVertex = vertexCount;
       final firstTriangle = _triangles.length;
@@ -27,7 +57,7 @@ class SceneMesh {
         case EquationKind.surface:
           _addSurface(equation);
         case EquationKind.solid:
-          _addSolid(equation);
+          _addSolid(solids[equation]!);
         case EquationKind.implicit:
           _addRelation(equation);
         case EquationKind.yOfX || EquationKind.xOfY || EquationKind.rOfTheta:
@@ -145,201 +175,66 @@ class SceneMesh {
     final x = variableIndex('x');
     final y = variableIndex('y');
     final sheet = _Sheet(this);
-    ContourGrid(Scene.cells, Scene.cells, (column, row) {
-      values[x] = (-Scene.extent + column * Scene.cell) / _context.zoom;
-      values[y] = (-Scene.extent + row * Scene.cell) / _context.zoom;
+    final detail = _context.detail;
+    final cell = detail.cell;
+    ContourGrid(detail.cells, detail.cells, (column, row) {
+      values[x] = (-Scene.extent + column * cell) / _context.zoom;
+      values[y] = (-Scene.extent + row * cell) / _context.zoom;
       return equation.evaluate(values);
     }).trace(0, (from, to) {
       const corner = Offset(-Scene.extent, -Scene.extent);
-      sheet.add(corner + from * Scene.cell, corner + to * Scene.cell, 0, 0);
+      sheet.add(corner + from * cell, corner + to * cell, 0, 0);
     });
   }
 
-  /// Any relation between x, y and z, using surface nets: one point in every
-  /// cell the shape passes through, joined across the cell edges it crosses.
-  void _addSolid(Equation equation) {
-    const perBlock = Scene.cellsPerUnit;
-    const maxCells = 24000;
-    final values = _context.values;
-    final zoom = _context.zoom;
-    final x = variableIndex('x');
-    final y = variableIndex('y');
-    final z = variableIndex('z');
-    final halfHeight = _limit.ceil();
-    const wide = Scene.cells;
-    final tall = halfHeight * 2 * perBlock;
-    const blocksWide = wide ~/ perBlock;
-    final blocksTall = halfHeight * 2;
-
-    double at(double i, double j, double k) {
-      values[x] = (-Scene.extent + i * Scene.cell) / zoom;
-      values[y] = (-Scene.extent + j * Scene.cell) / zoom;
-      values[z] = (-halfHeight + k * Scene.cell) / zoom;
-      return equation.evaluate(values);
-    }
-
-    int cellKey(int i, int j, int k) => (k * wide + j) * wide + i;
-    int blockKey(int i, int j, int k) => (k * blocksWide + j) * blocksWide + i;
-
-    // Search with coarse blocks first, then follow the shape from block to
-    // block, because checking every small cell would be far too slow.
-    final queue = <(int, int, int)>[];
-    final seen = Uint8List(blocksWide * blocksWide * blocksTall);
-    void visit(int i, int j, int k) {
-      if (i < 0 || j < 0 || k < 0) return;
-      if (i >= blocksWide || j >= blocksWide || k >= blocksTall) return;
-      final key = blockKey(i, j, k);
-      if (seen[key] == 1) return;
-      seen[key] = 1;
-      queue.add((i, j, k));
-    }
-
-    const side = blocksWide + 1;
-    final coarse = Float64List(side * side * (blocksTall + 1));
-    for (var n = 0; n < coarse.length; n++) {
-      coarse[n] = at(
-        (n % side) * perBlock.toDouble(),
-        (n ~/ side % side) * perBlock.toDouble(),
-        (n ~/ (side * side)) * perBlock.toDouble(),
-      );
-    }
-    for (var k = 0; k < blocksTall; k++) {
-      for (var j = 0; j < blocksWide; j++) {
-        for (var i = 0; i < blocksWide; i++) {
-          final n = (k * side + j) * side + i;
-          var above = 0;
-          for (final corner in [
-            n,
-            n + 1,
-            n + side,
-            n + side + 1,
-            n + side * side,
-            n + side * side + 1,
-            n + side * side + side,
-            n + side * side + side + 1,
-          ]) {
-            if (coarse[corner] > 0) above++;
-          }
-          final middle = at(
-            (i + 0.5) * perBlock,
-            (j + 0.5) * perBlock,
-            (k + 0.5) * perBlock,
-          );
-          if (middle > 0) above++;
-          if (above > 0 && above < 9) visit(i, j, k);
-        }
-      }
-    }
-
-    final vertexOf = <int, int>{};
-    final edges = <(int, int, int, int, bool)>[];
-    const points = perBlock + 1;
-    final fine = Float64List(points * points * points);
-    int fineIndex(int i, int j, int k) => (k * points + j) * points + i;
-
-    for (var next = 0; next < queue.length; next++) {
-      if (vertexOf.length > maxCells) break;
-      final (blockI, blockJ, blockK) = queue[next];
-      final (baseI, baseJ, baseK) = (
-        blockI * perBlock,
-        blockJ * perBlock,
-        blockK * perBlock,
-      );
-      for (var n = 0; n < fine.length; n++) {
-        fine[n] = at(
-          (baseI + n % points).toDouble(),
-          (baseJ + n ~/ points % points).toDouble(),
-          (baseK + n ~/ (points * points)).toDouble(),
+  /// Any relation between x, y and z, from the [parts] that [findSolid] found.
+  void _addSolid(List<SolidPart> parts) {
+    final detail = _context.detail;
+    final wide = detail.cells;
+    final tall = _limit.ceil() * 2 * detail.cellsPerUnit;
+    final vertexOf = Int32List(wide * wide * tall)
+      ..fillRange(0, wide * wide * tall, -1);
+    final firstVertex = vertexCount;
+    for (final part in parts) {
+      for (final (n, cell) in part.cells.indexed) {
+        if (vertexCount - firstVertex > detail.maxPoints) break;
+        vertexOf[cell] = _addVertex(
+          part.points[n * 3],
+          part.points[n * 3 + 1],
+          part.points[n * 3 + 2],
         );
       }
-
-      for (var k = 0; k < perBlock; k++) {
-        for (var j = 0; j < perBlock; j++) {
-          for (var i = 0; i < perBlock; i++) {
-            var crossings = 0;
-            var (sumX, sumY, sumZ) = (0.0, 0.0, 0.0);
-            void edge(
-              int fromI,
-              int fromJ,
-              int fromK,
-              int axis, {
-              required bool isOwn,
-            }) {
-              final (toI, toJ, toK) = (
-                fromI + (axis == 0 ? 1 : 0),
-                fromJ + (axis == 1 ? 1 : 0),
-                fromK + (axis == 2 ? 1 : 0),
-              );
-              final from = fine[fineIndex(fromI, fromJ, fromK)];
-              final to = fine[fineIndex(toI, toJ, toK)];
-              if (!from.isFinite || !to.isFinite) return;
-              if ((from > 0) == (to > 0)) return;
-              double valueAt(double share) => at(
-                baseI + fromI + (toI - fromI) * share,
-                baseJ + fromJ + (toJ - fromJ) * share,
-                baseK + fromK + (toK - fromK) * share,
-              );
-              final share = findCrossing(from, to, valueAt);
-              if (share == null) return;
-              final atI = baseI + fromI + (toI - fromI) * share;
-              final atJ = baseJ + fromJ + (toJ - fromJ) * share;
-              final atK = baseK + fromK + (toK - fromK) * share;
-              crossings++;
-              sumX += atI;
-              sumY += atJ;
-              sumZ += atK;
-              if (isOwn) {
-                edges.add((baseI + i, baseJ + j, baseK + k, axis, from > 0));
-              }
-            }
-
-            for (var axis = 0; axis < 3; axis++) {
-              for (var side = 0; side < 4; side++) {
-                final (p, q) = (side & 1, side >> 1);
-                final (di, dj, dk) = switch (axis) {
-                  0 => (0, p, q),
-                  1 => (p, 0, q),
-                  _ => (p, q, 0),
-                };
-                edge(i + di, j + dj, k + dk, axis, isOwn: side == 0);
-              }
-            }
-            if (crossings == 0) continue;
-            vertexOf[cellKey(baseI + i, baseJ + j, baseK + k)] = _addVertex(
-              -Scene.extent + sumX / crossings * Scene.cell,
-              -Scene.extent + sumY / crossings * Scene.cell,
-              -halfHeight + sumZ / crossings * Scene.cell,
-            );
-            // Keep following the shape into the neighbouring blocks.
-            if (i == 0) visit(blockI - 1, blockJ, blockK);
-            if (j == 0) visit(blockI, blockJ - 1, blockK);
-            if (k == 0) visit(blockI, blockJ, blockK - 1);
-            if (i == perBlock - 1) visit(blockI + 1, blockJ, blockK);
-            if (j == perBlock - 1) visit(blockI, blockJ + 1, blockK);
-            if (k == perBlock - 1) visit(blockI, blockJ, blockK + 1);
-          }
-        }
-      }
     }
 
-    for (final (i, j, k, axis, startsHigh) in edges) {
-      if (axis != 0 && i == 0 || axis != 1 && j == 0 || axis != 2 && k == 0) {
-        continue;
+    // Steps to the cells around an edge along each axis, in order.
+    final (x, y, z) = (1, wide, wide * wide);
+    final around = [
+      [0, -y, -y - z, -z],
+      [0, -z, -x - z, -x],
+      [0, -x, -x - y, -y],
+    ];
+    for (final part in parts) {
+      for (final edge in part.edges) {
+        final cell = edge ~/ 6;
+        final axis = edge % 6 ~/ 2;
+        final (i, j, k) = (cell % wide, cell ~/ wide % wide, cell ~/ z);
+        if (axis != 0 && i == 0 || axis != 1 && j == 0 || axis != 2 && k == 0) {
+          continue;
+        }
+        final [p, q, r, s] = around[axis];
+        final a = vertexOf[cell + p];
+        final b = vertexOf[cell + q];
+        final c = vertexOf[cell + r];
+        final d = vertexOf[cell + s];
+        if (a < 0 || b < 0 || c < 0 || d < 0) continue;
+        if (edge.isOdd) {
+          _addTriangle(a, b, c);
+          _addTriangle(a, c, d);
+        } else {
+          _addTriangle(d, c, b);
+          _addTriangle(d, b, a);
+        }
       }
-      if (k >= tall) continue;
-      // The four cells around the edge, in order.
-      final around = switch (axis) {
-        0 => [(i, j, k), (i, j - 1, k), (i, j - 1, k - 1), (i, j, k - 1)],
-        1 => [(i, j, k), (i, j, k - 1), (i - 1, j, k - 1), (i - 1, j, k)],
-        _ => [(i, j, k), (i - 1, j, k), (i - 1, j - 1, k), (i, j - 1, k)],
-      };
-      final corners = [
-        for (final (ci, cj, ck) in around) ?vertexOf[cellKey(ci, cj, ck)],
-      ];
-      if (corners.length < 4) continue;
-      final [a, b, c, d] = startsHigh ? corners : corners.reversed.toList();
-      _addTriangle(a, b, c);
-      _addTriangle(a, c, d);
     }
   }
 
@@ -402,6 +297,237 @@ class SceneMesh {
   }
 }
 
+/// Some layers of blocks in which to look for a solid shape.
+typedef SolidJob = ({
+  String source,
+  MeshContext context,
+  int firstLayer,
+  int endLayer,
+
+  /// Blocks the shape runs into, or null to search all of them.
+  List<int>? seeds,
+
+  /// Blocks that were looked at before.
+  Set<int>? seen,
+});
+
+/// What [findSolid] found in its layers.
+class SolidPart {
+  const SolidPart(this.cells, this.points, this.edges, this.seen, this.outside);
+
+  /// Blocks from the bottom to the top of the scene.
+  static int layersOf(MeshContext context) => context.heightLimit.ceil() * 2;
+
+  /// Cells the shape passes through, and x, y and z of the point in each.
+  final Int32List cells;
+  final Float32List points;
+
+  /// Cell edges the shape crosses: 6 * cell + 2 * axis, and 1 more where the
+  /// value starts high.
+  final Int32List edges;
+
+  final Set<int> seen;
+
+  /// Blocks in other layers that the shape runs into.
+  final Set<int> outside;
+}
+
+/// Looks for any relation between x, y and z, using surface nets: one point in
+/// every cell the shape passes through, joined across the cell edges it crosses.
+SolidPart findSolid(SolidJob job) {
+  final context = job.context;
+  final equation = Equation.parse(job.source);
+  final detail = context.detail;
+  final perBlock = detail.cellsPerUnit;
+  final cell = detail.cell;
+  final values = context.values;
+  final zoom = context.zoom;
+  final x = variableIndex('x');
+  final y = variableIndex('y');
+  final z = variableIndex('z');
+  final halfHeight = context.heightLimit.ceil();
+  final wide = detail.cells;
+  final blocksWide = wide ~/ perBlock;
+  final blocksTall = halfHeight * 2;
+
+  double at(double i, double j, double k) {
+    values[x] = (-Scene.extent + i * cell) / zoom;
+    values[y] = (-Scene.extent + j * cell) / zoom;
+    values[z] = (-halfHeight + k * cell) / zoom;
+    return equation.evaluate(values);
+  }
+
+  int cellKey(int i, int j, int k) => (k * wide + j) * wide + i;
+  int blockKey(int i, int j, int k) => (k * blocksWide + j) * blocksWide + i;
+
+  // Search with coarse blocks first, then follow the shape from block to
+  // block, because checking every small cell would be far too slow.
+  final queue = <(int, int, int)>[];
+  final seen = {...?job.seen};
+  final outside = <int>{};
+  void visit(int i, int j, int k) {
+    if (i < 0 || j < 0 || k < 0) return;
+    if (i >= blocksWide || j >= blocksWide || k >= blocksTall) return;
+    final key = blockKey(i, j, k);
+    if (k < job.firstLayer || k >= job.endLayer) {
+      outside.add(key);
+    } else if (seen.add(key)) {
+      queue.add((i, j, k));
+    }
+  }
+
+  void search() {
+    final side = blocksWide + 1;
+    final coarse = Float64List(
+      side * side * (job.endLayer - job.firstLayer + 1),
+    );
+    for (var n = 0; n < coarse.length; n++) {
+      coarse[n] = at(
+        (n % side) * perBlock.toDouble(),
+        (n ~/ side % side) * perBlock.toDouble(),
+        (job.firstLayer + n ~/ (side * side)) * perBlock.toDouble(),
+      );
+    }
+    for (var k = job.firstLayer; k < job.endLayer; k++) {
+      for (var j = 0; j < blocksWide; j++) {
+        for (var i = 0; i < blocksWide; i++) {
+          final n = ((k - job.firstLayer) * side + j) * side + i;
+          var above = 0;
+          for (final corner in [
+            n,
+            n + 1,
+            n + side,
+            n + side + 1,
+            n + side * side,
+            n + side * side + 1,
+            n + side * side + side,
+            n + side * side + side + 1,
+          ]) {
+            if (coarse[corner] > 0) above++;
+          }
+          final middle = at(
+            (i + 0.5) * perBlock,
+            (j + 0.5) * perBlock,
+            (k + 0.5) * perBlock,
+          );
+          if (middle > 0) above++;
+          if (above > 0 && above < 9) visit(i, j, k);
+        }
+      }
+    }
+  }
+
+  final seeds = job.seeds;
+  if (seeds == null) {
+    search();
+  } else {
+    for (final key in seeds) {
+      visit(
+        key % blocksWide,
+        key ~/ blocksWide % blocksWide,
+        key ~/ (blocksWide * blocksWide),
+      );
+    }
+  }
+
+  final cells = _Ints();
+  final found = _Floats();
+  final edges = _Ints();
+  final points = perBlock + 1;
+  final fine = Float64List(points * points * points);
+  int fineIndex(int i, int j, int k) => (k * points + j) * points + i;
+
+  for (var next = 0; next < queue.length; next++) {
+    if (cells.length > detail.maxPoints) break;
+    final (blockI, blockJ, blockK) = queue[next];
+    final (baseI, baseJ, baseK) = (
+      blockI * perBlock,
+      blockJ * perBlock,
+      blockK * perBlock,
+    );
+    for (var n = 0; n < fine.length; n++) {
+      fine[n] = at(
+        (baseI + n % points).toDouble(),
+        (baseJ + n ~/ points % points).toDouble(),
+        (baseK + n ~/ (points * points)).toDouble(),
+      );
+    }
+
+    for (var k = 0; k < perBlock; k++) {
+      for (var j = 0; j < perBlock; j++) {
+        for (var i = 0; i < perBlock; i++) {
+          var crossings = 0;
+          var (sumX, sumY, sumZ) = (0.0, 0.0, 0.0);
+          void edge(
+            int fromI,
+            int fromJ,
+            int fromK,
+            int axis, {
+            required bool isOwn,
+          }) {
+            final (toI, toJ, toK) = (
+              fromI + (axis == 0 ? 1 : 0),
+              fromJ + (axis == 1 ? 1 : 0),
+              fromK + (axis == 2 ? 1 : 0),
+            );
+            final from = fine[fineIndex(fromI, fromJ, fromK)];
+            final to = fine[fineIndex(toI, toJ, toK)];
+            if (!from.isFinite || !to.isFinite) return;
+            if ((from > 0) == (to > 0)) return;
+            double valueAt(double share) => at(
+              baseI + fromI + (toI - fromI) * share,
+              baseJ + fromJ + (toJ - fromJ) * share,
+              baseK + fromK + (toK - fromK) * share,
+            );
+            final share = findCrossing(from, to, valueAt);
+            if (share == null) return;
+            final atI = baseI + fromI + (toI - fromI) * share;
+            final atJ = baseJ + fromJ + (toJ - fromJ) * share;
+            final atK = baseK + fromK + (toK - fromK) * share;
+            crossings++;
+            sumX += atI;
+            sumY += atJ;
+            sumZ += atK;
+            if (isOwn) {
+              edges.add(
+                cellKey(baseI + i, baseJ + j, baseK + k) * 6 +
+                    axis * 2 +
+                    (from > 0 ? 1 : 0),
+              );
+            }
+          }
+
+          for (var axis = 0; axis < 3; axis++) {
+            for (var side = 0; side < 4; side++) {
+              final (p, q) = (side & 1, side >> 1);
+              final (di, dj, dk) = switch (axis) {
+                0 => (0, p, q),
+                1 => (p, 0, q),
+                _ => (p, q, 0),
+              };
+              edge(i + di, j + dj, k + dk, axis, isOwn: side == 0);
+            }
+          }
+          if (crossings == 0) continue;
+          cells.add(cellKey(baseI + i, baseJ + j, baseK + k));
+          found
+            ..add(-Scene.extent + sumX / crossings * cell)
+            ..add(-Scene.extent + sumY / crossings * cell)
+            ..add(-halfHeight + sumZ / crossings * cell);
+          // Keep following the shape into the neighbouring blocks.
+          if (i == 0) visit(blockI - 1, blockJ, blockK);
+          if (j == 0) visit(blockI, blockJ - 1, blockK);
+          if (k == 0) visit(blockI, blockJ, blockK - 1);
+          if (i == perBlock - 1) visit(blockI + 1, blockJ, blockK);
+          if (j == perBlock - 1) visit(blockI, blockJ + 1, blockK);
+          if (k == perBlock - 1) visit(blockI, blockJ, blockK + 1);
+        }
+      }
+    }
+  }
+  return SolidPart(cells.view, found.view, edges.view, seen, outside);
+}
+
 /// What a [SceneMesh] is built from, besides the equations.
 class MeshContext {
   const MeshContext({
@@ -409,6 +535,7 @@ class MeshContext {
     required this.zoom,
     required this.turns,
     required this.heightLimit,
+    required this.detail,
   });
 
   final Values values;
@@ -419,6 +546,8 @@ class MeshContext {
 
   /// Graphs are cut off this far above and below z = 0.
   final double heightLimit;
+
+  final SceneDetail detail;
 }
 
 /// Builds z = f(x, y) from a grid that is finer where the surface is steep, and
@@ -430,8 +559,8 @@ class _SurfaceBuilder {
   final Equation _equation;
 
   /// Grid positions along each axis, and which of them carry a mesh line.
-  Float64List _xs = _evenGrid;
-  Float64List _ys = _evenGrid;
+  late Float64List _xs = _evenGrid;
+  late Float64List _ys = _evenGrid;
   Float64List _heights = Float64List(0);
 
   /// Mesh point of each grid position, or -1 while it has none.
@@ -442,13 +571,13 @@ class _SurfaceBuilder {
 
   /// Finer than this, more grid lines no longer show.
   static const double _wantedRise = 0.5;
-  static const int _maxLines = 170;
 
   /// Stands in for infinite heights, so that they can be cut off like others.
   static const double _huge = 1e5;
 
-  static final Float64List _evenGrid = Float64List.fromList([
-    for (var i = 0; i <= Scene.cells; i++) -Scene.extent + i * Scene.cell,
+  late final SceneDetail _detail = _mesh._context.detail;
+  late final Float64List _evenGrid = Float64List.fromList([
+    for (var i = 0; i <= _detail.cells; i++) -Scene.extent + i * _detail.cell,
   ]);
 
   late final Values _values = _mesh._context.values;
@@ -507,7 +636,7 @@ class _SurfaceBuilder {
   }
 
   /// Splits the gaps between [lines] in which the surface rises a lot.
-  static Float64List _refined(
+  Float64List _refined(
     Float64List lines,
     int across,
     double Function(int line, int across) riseAt,
@@ -524,7 +653,7 @@ class _SurfaceBuilder {
       total += parts[line];
     }
     // Share out the lines when every part of the surface is steep.
-    final spare = _maxLines - parts.length;
+    final spare = _detail.maxLines - parts.length;
     final wanted = total - parts.length;
     if (wanted > spare) {
       final share = math.max(0, spare) / wanted;
@@ -719,9 +848,11 @@ class _Sheet {
   final Map<(int, int), int> _columns = {};
   int _count = 0;
 
-  /// About half a unit each, which keeps crossings with other graphs clean. An
-  /// even number, so that one row of points lies at z = 0.
-  late final int _rows = _mesh._limit.ceil() * 4;
+  late final int _rowsPerUnit = _mesh._context.detail.cellsPerUnit ~/ 2;
+
+  /// At full detail about half a unit each, which keeps crossings with other
+  /// graphs clean. An even number, so that one row of points lies at z = 0.
+  late final int _rows = _mesh._limit.ceil() * 2 * _rowsPerUnit;
 
   /// Sheets are tall, so they let through what is behind them.
   static const double _opacity = 0.45;
@@ -737,7 +868,7 @@ class _Sheet {
       _mesh
         .._addTriangle(a + row, b + row, a + row + 1)
         .._addTriangle(b + row, b + row + 1, a + row + 1);
-      if (row.isEven) _mesh._addLine(a + row, b + row);
+      if (row % _rowsPerUnit == 0) _mesh._addLine(a + row, b + row);
       if (_count % 8 == 0) _mesh._addLine(a + row, a + row + 1);
     }
     _mesh._curves

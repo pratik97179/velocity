@@ -6,6 +6,7 @@ import 'equation.dart';
 import 'palette.dart';
 import 'scene_light.dart';
 import 'scene_mesh.dart';
+import 'workers.dart';
 
 /// Everything needed to build a [SceneFrame]. Equations travel as text, because
 /// a background isolate cannot share the parsed ones.
@@ -15,6 +16,7 @@ typedef SceneRequest = ({
   double zoom,
   double turns,
   double heightLimit,
+  SceneDetail detail,
 
   /// Colour by speed or steepness instead of one colour per equation.
   bool showsRate,
@@ -64,30 +66,62 @@ class SceneFrame {
 
 /// Samples, lights and colours a scene. This takes far longer than one frame, so
 /// it runs in the background.
-SceneFrame buildSceneFrame(SceneRequest request) {
+///
+/// The work is shared among [workers]. Without them it is done here in one
+/// piece, which takes less work in total.
+///
+/// Returns null if it [isCancelled] on the way.
+Future<SceneFrame?> buildSceneFrame(
+  SceneRequest request,
+  Workers? workers,
+  bool Function() isCancelled,
+) async {
+  final equations = [
+    for (final (:source, color: _) in request.equations) Equation.parse(source),
+  ];
+  final context = MeshContext(
+    values: request.values,
+    zoom: request.zoom,
+    turns: request.turns,
+    heightLimit: request.heightLimit,
+    detail: request.detail,
+  );
+  final solids = {
+    for (final equation in equations)
+      if (equation.kind == EquationKind.solid)
+        equation: _findSolid(equation, context, workers, isCancelled),
+  };
+  await Future.wait(solids.values);
+  if (isCancelled()) return null;
   final mesh = SceneMesh(
-    [
-      for (final (:source, color: _) in request.equations)
-        Equation.parse(source),
-    ],
-    MeshContext(
-      values: request.values,
-      zoom: request.zoom,
-      turns: request.turns,
-      heightLimit: request.heightLimit,
-    ),
+    equations,
+    context,
+    solids: {
+      for (final MapEntry(key: equation, value: parts) in solids.entries)
+        equation: await parts,
+    },
   );
   final positions = mesh.positions;
   final normals = mesh.normals;
   final speeds = mesh.speeds;
   final opacities = mesh.opacities;
-  final light = request.hasShadow
-      ? traceLight((
-          positions: positions,
-          normals: normals,
-          triangles: mesh.triangles,
-        ))
-      : null;
+  SceneLight? light;
+  if (request.hasShadow) {
+    final scene = (
+      positions: positions,
+      normals: normals,
+      triangles: mesh.triangles,
+    );
+    final lights = await Future.wait([
+      for (var i = 0; i < lightCount; i++)
+        if (workers == null)
+          Future.value(traceLight((scene, i)))
+        else
+          workers.run(traceLight, (scene, i), isCancelled),
+    ]);
+    if (isCancelled()) return null;
+    light = mixLight([for (final light in lights) light!]);
+  }
 
   /// Graphs fade out towards the edge of the scene instead of ending there.
   int alphaAt(int k) {
@@ -131,6 +165,60 @@ SceneFrame buildSceneFrame(SceneRequest request) {
     front: front,
     back: back,
   );
+}
+
+/// Finds a solid shape, with a few layers of it in each part.
+Future<List<SolidPart>> _findSolid(
+  Equation equation,
+  MeshContext context,
+  Workers? workers,
+  bool Function() isCancelled,
+) async {
+  final layers = SolidPart.layersOf(context);
+  final layersPerPart = workers == null ? layers : 2;
+  const blocksWide = 2 * Scene.extent ~/ 1;
+  Future<SolidPart?> find(int part, List<int>? seeds, Set<int>? seen) async {
+    final job = (
+      source: equation.source,
+      context: context,
+      firstLayer: part * layersPerPart,
+      endLayer: (part + 1) * layersPerPart,
+      seeds: seeds,
+      seen: seen,
+    );
+    return workers == null
+        ? findSolid(job)
+        : await workers.run(findSolid, job, isCancelled);
+  }
+
+  final count = layers ~/ layersPerPart;
+  final seen = [for (var part = 0; part < count; part++) <int>{}];
+  final result = <SolidPart>[];
+  var wanted = <int, List<int>?>{
+    for (var part = 0; part < count; part++) part: null,
+  };
+  // Follows the shape from part to part until it leads nowhere new.
+  while (wanted.isNotEmpty) {
+    final found = await Future.wait([
+      for (final MapEntry(key: part, value: seeds) in wanted.entries)
+        find(part, seeds, seeds == null ? null : seen[part]),
+    ]);
+    if (isCancelled()) return const [];
+    for (final (n, part) in wanted.keys.indexed) {
+      seen[part].addAll(found[n]!.seen);
+    }
+    wanted = {};
+    for (final part in found) {
+      result.add(part!);
+      for (final block in part.outside) {
+        final owner = block ~/ (blocksWide * blocksWide) ~/ layersPerPart;
+        if (seen[owner].contains(block)) continue;
+        final seeds = wanted[owner] ??= [];
+        if (!seeds.contains(block)) seeds.add(block);
+      }
+    }
+  }
+  return result;
 }
 
 /// Shades points. Works from tables, because there are many thousands of points.

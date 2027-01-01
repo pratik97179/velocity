@@ -43,7 +43,11 @@ class _GraphStageState extends State<GraphStage> {
   final ValueNotifier<Camera> _camera = ValueNotifier(Camera.upright());
   final ValueNotifier<double> _solidZoom = ValueNotifier(1);
   late final PlaneScene _planeScene = PlaneScene(widget.model, _view);
-  late final SurfaceScene _scene = SurfaceScene(widget.model, _solidZoom);
+  late final SurfaceScene _scene = SurfaceScene(
+    widget.model,
+    _solidZoom,
+    _camera,
+  );
   late Size _size;
 
   // Captured when a drag or pinch starts.

@@ -21,10 +21,7 @@ final List<Direction> _skyDirections = [
 
 /// How much light reaches each point, from 0 (none) to 1.
 class SceneLight {
-  SceneLight(int points) : sun = _filled(points, 1), sky = _filled(points, 0.9);
-
-  static Float32List _filled(int length, double value) =>
-      Float32List(length)..fillRange(0, length, value);
+  const SceneLight(this.sun, this.sky);
 
   /// Direct light. Low values are in shadow.
   final Float32List sun;
@@ -39,50 +36,49 @@ typedef LightRequest = ({
   Int32List triangles,
 });
 
-/// Lights a whole scene. Runs in the background because it is too slow for one
-/// frame.
-SceneLight traceLight(LightRequest request) {
-  final (:positions, :normals, :triangles) = request;
-  final count = positions.length ~/ 3;
-  final light = SceneLight(count)..sky.fillRange(0, count, 0);
+/// Number of directions that light comes from. The first is the sun, and the
+/// others are parts of the sky.
+final int lightCount = 1 + _skyDirections.length;
 
-  void addFrom(
-    Direction direction,
-    int blur,
-    double share,
-    Float32List onPoints,
-  ) {
-    final map = _ShadowMap(direction)..draw(positions, triangles);
-    for (var k = 0; k < count; k++) {
-      final (nx, ny, nz) = (
-        normals[k * 3],
-        normals[k * 3 + 1],
-        normals[k * 3 + 2],
-      );
-      // Start on the lit side, so a surface does not shade itself.
-      final facing = nx * direction.x + ny * direction.y + nz * direction.z >= 0
-          ? 0.15
-          : -0.15;
-      onPoints[k] +=
-          share *
-          map.openShare(
-            positions[k * 3] + nx * facing,
-            positions[k * 3 + 1] + ny * facing,
-            positions[k * 3 + 2] + nz * facing,
-            blur,
-          );
+/// How much of light number [index] reaches each point.
+Float32List traceLight((LightRequest, int index) job) {
+  final ((:positions, :normals, :triangles), index) = job;
+  final direction = index == 0 ? sunDirection : _skyDirections[index - 1];
+  final map = _ShadowMap(direction)..draw(positions, triangles);
+  final open = Float32List(positions.length ~/ 3);
+  for (var k = 0; k < open.length; k++) {
+    final (nx, ny, nz) = (
+      normals[k * 3],
+      normals[k * 3 + 1],
+      normals[k * 3 + 2],
+    );
+    // Start on the lit side, so a surface does not shade itself.
+    final facing = nx * direction.x + ny * direction.y + nz * direction.z >= 0
+        ? 0.15
+        : -0.15;
+    open[k] = map.openShare(
+      positions[k * 3] + nx * facing,
+      positions[k * 3 + 1] + ny * facing,
+      positions[k * 3 + 2] + nz * facing,
+      index == 0 ? 1 : 0,
+    );
+  }
+  return open;
+}
+
+/// Adds up what [traceLight] found for every light.
+SceneLight mixLight(List<Float32List> lights) {
+  final [sun, ...skies] = lights;
+  final sky = Float32List(sun.length);
+  for (final open in skies) {
+    for (var k = 0; k < sky.length; k++) {
+      sky[k] += open[k] / skies.length;
     }
   }
-
-  light.sun.fillRange(0, count, 0);
-  addFrom(sunDirection, 1, 1, light.sun);
-  for (final direction in _skyDirections) {
-    addFrom(direction, 0, 1 / _skyDirections.length, light.sky);
+  for (var k = 0; k < sky.length; k++) {
+    sky[k] = 0.5 + 0.5 * sky[k];
   }
-  for (var k = 0; k < count; k++) {
-    light.sky[k] = 0.5 + 0.5 * light.sky[k];
-  }
-  return light;
+  return SceneLight(sun, sky);
 }
 
 /// The scene seen from a light: for each spot, how close the nearest graph is.
