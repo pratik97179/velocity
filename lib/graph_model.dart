@@ -51,6 +51,36 @@ class Parameter {
 /// Everything the user has entered. Zooming and drawing progress live elsewhere
 /// because they change every frame.
 class GraphModel extends ChangeNotifier {
+  GraphModel();
+
+  /// Restores what [toJson] stored.
+  factory GraphModel.fromJson(Map<String, Object?> json) {
+    final model = GraphModel()
+      ..space = GraphSpace.values.byName(json['space'] as String)
+      ..turns = (json['turns'] as num).toDouble()
+      ..seconds = json['seconds'] as int;
+    model.items.clear();
+    for (final saved in (json['items'] as List).cast<Map<String, Object?>>()) {
+      model.items.add(
+        PlotItem(saved['source'] as String, Color(saved['color'] as int))
+          ..isVisible = saved['isVisible'] as bool,
+      );
+    }
+    final selected = json['selected'] as int;
+    if (selected >= 0) model._selected = model.items[selected];
+    final hidden = json['hiddenOptions'] as List;
+    model.options.removeWhere((option) => hidden.contains(option.name));
+    (json['parameters'] as Map<String, Object?>).forEach((letter, saved) {
+      final [value, min, max] = (saved as List).cast<num>();
+      model.parameters[letter] = Parameter()
+        ..value = value.toDouble()
+        ..min = min.toDouble()
+        ..max = max.toDouble();
+    });
+    model.items.forEach(model._addParameters);
+    return model;
+  }
+
   static const int minSeconds = 1;
   static const int maxSeconds = 10;
   static const double minTurns = 0.25;
@@ -83,6 +113,34 @@ class GraphModel extends ChangeNotifier {
     return values;
   }
 
+  /// Everything worth keeping between launches. Empty equations are left out.
+  Map<String, Object?> toJson() {
+    final kept = items.where((item) => item.source.trim().isNotEmpty).toList();
+    return {
+      'items': [
+        for (final item in kept)
+          {
+            'source': item.source,
+            'color': item.color.toARGB32(),
+            'isVisible': item.isVisible,
+          },
+      ],
+      'selected': selected == null ? -1 : kept.indexOf(selected!),
+      'parameters': {
+        for (final MapEntry(key: letter, value: parameter)
+            in parameters.entries)
+          letter: [parameter.value, parameter.min, parameter.max],
+      },
+      'hiddenOptions': [
+        for (final option in GraphOption.values)
+          if (!options.contains(option)) option.name,
+      ],
+      'space': space.name,
+      'turns': turns,
+      'seconds': seconds,
+    };
+  }
+
   void setSpace(GraphSpace value) {
     space = value;
     notifyListeners();
@@ -110,10 +168,14 @@ class GraphModel extends ChangeNotifier {
     item
       ..source = source
       .._parse();
+    _addParameters(item);
+    notifyListeners();
+  }
+
+  void _addParameters(PlotItem item) {
     for (final letter in item.equation?.parameters ?? const <String>[]) {
       parameters.putIfAbsent(letter, Parameter.new);
     }
-    notifyListeners();
   }
 
   void remove(PlotItem item) {

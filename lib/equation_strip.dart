@@ -34,6 +34,8 @@ class _EquationStripState extends State<EquationStrip> {
   void initState() {
     super.initState();
     _shown = _model.selected;
+    // The saved selection may not be the first equation.
+    _scrollToShown(Duration.zero);
     _model.addListener(_showSelected);
   }
 
@@ -47,14 +49,19 @@ class _EquationStripState extends State<EquationStrip> {
     final selected = _model.selected;
     if (selected == _shown) return;
     _shown = selected;
-    if (selected == null) return;
+    _scrollToShown(const Duration(milliseconds: 250));
+  }
+
+  void _scrollToShown(Duration duration) {
+    final shown = _shown;
+    if (shown == null) return;
     // A new equation has no place on screen until the next frame.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      final target = GlobalObjectKey(selected).currentContext;
+      final target = GlobalObjectKey(shown).currentContext;
       if (target == null || !target.mounted) return;
       Scrollable.ensureVisible(
         target,
-        duration: const Duration(milliseconds: 250),
+        duration: duration,
         curve: Curves.easeOut,
       );
     });

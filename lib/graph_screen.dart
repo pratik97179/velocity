@@ -7,7 +7,9 @@ import 'graph_stage.dart';
 import 'palette.dart';
 
 class GraphScreen extends StatefulWidget {
-  const GraphScreen({super.key});
+  const GraphScreen({super.key, required this.model});
+
+  final GraphModel model;
 
   @override
   State<GraphScreen> createState() => _GraphScreenState();
@@ -24,24 +26,26 @@ class _GraphScreenState extends State<GraphScreen>
   /// step by step.
   static const bool _hasAnimation = false;
 
-  final GraphModel _model = GraphModel();
   late final AnimationController _animation = AnimationController(
     vsync: this,
     value: 1,
   );
-  GraphSpace _space = GraphSpace.flat;
+  late GraphSpace _space;
   bool _isMoving = false;
+
+  GraphModel get _model => widget.model;
 
   @override
   void initState() {
     super.initState();
+    _space = _model.space;
     _model.addListener(_onModelChanged);
     _animation.addStatusListener((_) => setState(() {}));
   }
 
   @override
   void dispose() {
-    _model.dispose();
+    _model.removeListener(_onModelChanged);
     _animation.dispose();
     super.dispose();
   }

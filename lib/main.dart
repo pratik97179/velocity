@@ -1,18 +1,22 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'graph_model.dart';
 import 'graph_screen.dart';
+import 'graph_storage.dart';
 import 'palette.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   // Let the graph extend behind the status and navigation bars.
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
-  runApp(const MyApp());
+  runApp(MyApp(model: await GraphStorage.open()));
 }
 
 class MyApp extends StatelessWidget {
-  const MyApp({super.key});
+  const MyApp({super.key, required this.model});
+
+  final GraphModel model;
 
   @override
   Widget build(BuildContext context) {
@@ -42,8 +46,8 @@ class MyApp extends StatelessWidget {
         ),
       ),
       // Transparent system bars with light icons, to suit the dark graph.
-      home: const AnnotatedRegion<SystemUiOverlayStyle>(
-        value: SystemUiOverlayStyle(
+      home: AnnotatedRegion<SystemUiOverlayStyle>(
+        value: const SystemUiOverlayStyle(
           statusBarColor: Colors.transparent,
           statusBarIconBrightness: Brightness.light,
           statusBarBrightness: Brightness.dark,
@@ -51,7 +55,7 @@ class MyApp extends StatelessWidget {
           systemNavigationBarIconBrightness: Brightness.light,
           systemNavigationBarContrastEnforced: false,
         ),
-        child: GraphScreen(),
+        child: GraphScreen(model: model),
       ),
     );
   }
