@@ -251,7 +251,7 @@ class EquationCard extends StatelessWidget {
                   ? Icons.visibility_outlined
                   : Icons.visibility_off_outlined,
               size: 20,
-              color: textColor,
+              color: item.isVisible ? item.color : Palette.dim,
             ),
           ),
           Expanded(
@@ -600,7 +600,7 @@ class ViewControls extends StatelessWidget {
   final Widget? time;
 
   static const Map<GraphOption, (IconData, String)> _labels = {
-    GraphOption.colour: (Icons.palette_outlined, 'colour'),
+    GraphOption.rate: (Icons.speed_rounded, 'rate'),
     GraphOption.grid: (Icons.grid_4x4_rounded, 'grid'),
     GraphOption.numbers: (Icons.tag_rounded, 'numbers'),
     GraphOption.shadow: (Icons.contrast_rounded, 'shadow'),
@@ -610,13 +610,13 @@ class ViewControls extends StatelessWidget {
 
   List<GraphOption> get _available => model.space == GraphSpace.flat
       ? const [
-          GraphOption.colour,
+          GraphOption.rate,
           GraphOption.grid,
           GraphOption.numbers,
           GraphOption.handles,
         ]
       : const [
-          GraphOption.colour,
+          GraphOption.rate,
           GraphOption.shadow,
           GraphOption.mesh,
           GraphOption.numbers,

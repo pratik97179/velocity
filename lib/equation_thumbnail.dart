@@ -19,13 +19,18 @@ class EquationThumbnail extends StatelessWidget {
     return ClipRRect(
       borderRadius: BorderRadius.circular(9),
       child: ColoredBox(
-        color: Palette.card,
+        // A faint version of the graph's own colour.
+        color: Color.alphaBlend(
+          item.color.withValues(alpha: 0.2),
+          Palette.well,
+        ),
         child: CustomPaint(
           size: const Size.square(size),
           painter: _ThumbnailPainter(
             equation: item.equation,
             values: model.values,
             turns: model.turns,
+            color: item.color,
           ),
         ),
       ),
@@ -38,11 +43,13 @@ class _ThumbnailPainter extends CustomPainter {
     required this.equation,
     required this.values,
     required this.turns,
+    required this.color,
   });
 
   final Equation? equation;
   final Values values;
   final double turns;
+  final Color color;
 
   /// Units shown from the middle to each edge.
   static const double _extent = 4.5;
@@ -54,7 +61,7 @@ class _ThumbnailPainter extends CustomPainter {
     final center = size.center(Offset.zero);
     final scale = size.width / 2 / _extent;
     final line = Paint()
-      ..color = Palette.ink
+      ..color = color
       ..strokeWidth = 1.2;
 
     if (equation.kind == EquationKind.surface) {
@@ -79,7 +86,8 @@ class _ThumbnailPainter extends CustomPainter {
         size: size,
         cell: 2,
         strokeWidth: equation.kind == EquationKind.solid ? 1.2 : 1.8,
-        hasColour: true,
+        showsRate: false,
+        color: color,
         levels: 6,
       );
       return;
@@ -92,7 +100,7 @@ class _ThumbnailPainter extends CustomPainter {
       clip: Offset.zero & size,
       samples: 120,
       strokeWidth: 1.8,
-      color: null,
+      color: color,
     );
   }
 
@@ -128,6 +136,15 @@ class _ThumbnailPainter extends CustomPainter {
     }
   }
 
+  /// Repaints only for a change that shows, because the graph around it changes
+  /// far more often.
   @override
-  bool shouldRepaint(_ThumbnailPainter oldDelegate) => true;
+  bool shouldRepaint(_ThumbnailPainter oldDelegate) =>
+      oldDelegate.equation != equation ||
+      oldDelegate.turns != turns ||
+      oldDelegate.color != color ||
+      (equation?.parameters ?? const []).any((letter) {
+        final index = variableIndex(letter);
+        return oldDelegate.values[index] != values[index];
+      });
 }

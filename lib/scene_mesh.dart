@@ -34,6 +34,7 @@ class SceneMesh {
           _addCurve(equation);
       }
       _finish(equation, firstVertex, firstTriangle);
+      vertexEnds.add(vertexCount);
     }
   }
 
@@ -46,6 +47,9 @@ class SceneMesh {
   final _Ints _lines = _Ints();
   final _Floats _opacities = _Floats();
   final _Ints _curves = _Ints();
+
+  /// For each equation, the number of points up to and including its own.
+  final List<int> vertexEnds = [];
 
   int get vertexCount => _positions.length ~/ 3;
 
@@ -270,14 +274,16 @@ class SceneMesh {
               final to = fine[fineIndex(toI, toJ, toK)];
               if (!from.isFinite || !to.isFinite) return;
               if ((from > 0) == (to > 0)) return;
-              final share = from / (from - to);
+              double valueAt(double share) => at(
+                baseI + fromI + (toI - fromI) * share,
+                baseJ + fromJ + (toJ - fromJ) * share,
+                baseK + fromK + (toK - fromK) * share,
+              );
+              final share = findCrossing(from, to, valueAt);
+              if (share == null) return;
               final atI = baseI + fromI + (toI - fromI) * share;
               final atJ = baseJ + fromJ + (toJ - fromJ) * share;
               final atK = baseK + fromK + (toK - fromK) * share;
-              // The sign also flips at a break, but there it is not near 0.
-              if (at(atI, atJ, atK).abs() > math.max(from.abs(), to.abs())) {
-                return;
-              }
               crossings++;
               sumX += atI;
               sumY += atJ;

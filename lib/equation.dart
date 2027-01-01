@@ -51,7 +51,7 @@ class EquationException implements Exception {
 }
 
 class Equation {
-  const Equation._(this.kind, this.evaluate, this.parameters);
+  const Equation._(this.source, this.kind, this.evaluate, this.parameters);
 
   /// Works out what kind of graph [source] describes.
   ///
@@ -67,7 +67,9 @@ class Equation {
     if (sides.length > 2) {
       throw const EquationException('Use only one = sign');
     }
-    if (sides.length == 1) return Equation._parseExpression(sides.single);
+    if (sides.length == 1) {
+      return Equation._parseExpression(source, sides.single);
+    }
 
     final [left, right] = sides;
     for (final (kind, name, allowed) in const [
@@ -78,10 +80,10 @@ class Equation {
     ]) {
       final others = _coordinates.difference(allowed);
       if (left.name == name && !right.usesAny(others)) {
-        return Equation._of(kind, right);
+        return Equation._of(source, kind, right);
       }
       if (right.name == name && !left.usesAny(others)) {
-        return Equation._of(kind, left);
+        return Equation._of(source, kind, left);
       }
     }
 
@@ -93,6 +95,7 @@ class Equation {
       );
     }
     return Equation._of(
+      source,
       difference.usesAny(const {'z'})
           ? EquationKind.solid
           : EquationKind.implicit,
@@ -114,7 +117,7 @@ class Equation {
   }
 
   /// An expression without = is the height, or whichever side is missing.
-  factory Equation._parseExpression(_Expression expression) {
+  factory Equation._parseExpression(String source, _Expression expression) {
     final used = expression.variables.intersection(_coordinates);
     final isUnfinished =
         used.contains('z') ||
@@ -132,10 +135,14 @@ class Equation {
       [theta] => EquationKind.rOfTheta,
       _ => EquationKind.surface,
     };
-    return Equation._of(kind, expression);
+    return Equation._of(source, kind, expression);
   }
 
-  factory Equation._of(EquationKind kind, _Expression expression) {
+  factory Equation._of(
+    String source,
+    EquationKind kind,
+    _Expression expression,
+  ) {
     final evaluate = expression.evaluate;
     final isTraced =
         kind == EquationKind.yOfX ||
@@ -143,6 +150,7 @@ class Equation {
         kind == EquationKind.rOfTheta;
     final needsPolar = !isTraced && expression.usesAny(const {'r', theta});
     return Equation._(
+      source,
       kind,
       needsPolar ? _withPolar(evaluate) : evaluate,
       _parametersOf(expression.variables),
@@ -167,6 +175,9 @@ class Equation {
 
   static List<String> _parametersOf(Set<String> variables) =>
       variables.difference(_coordinates).toList()..sort();
+
+  /// The text this was read from.
+  final String source;
 
   final EquationKind kind;
 

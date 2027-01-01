@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'graph_model.dart';
 import 'palette.dart';
 import 'plane_painter.dart';
+import 'scene_frame.dart';
 import 'scene_light.dart';
 import 'scene_mesh.dart';
 import 'surface_scene.dart';
@@ -140,14 +141,15 @@ class Projection {
   /// Projects many points at once, without an object for each.
   void projectAll(
     Float32List positions,
+    double resize,
     Float32List xs,
     Float32List ys,
     Float32List depths,
   ) {
     for (var k = 0; k < xs.length; k++) {
-      final x = positions[k * 3];
-      final y = positions[k * 3 + 1];
-      final z = positions[k * 3 + 2];
+      final x = positions[k * 3] * resize;
+      final y = positions[k * 3 + 1] * resize;
+      final z = positions[k * 3 + 2] * resize;
       final away = depth(x, y, z);
       final scale = _scale / away;
       depths[k] = away;
@@ -288,8 +290,7 @@ class SurfacePainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty || stage.isEmpty) return;
     canvas.clipRect(Offset.zero & size);
-    // Bring the scene up to date before any part of it is drawn.
-    final mesh = scene.mesh;
+    final mesh = scene.frame;
     final projection = Projection(camera.value, stage);
     final (lines, labels) = _buildAxes(projection);
     _paintGraphs(canvas, size, projection, mesh, lines, labels);
@@ -379,17 +380,11 @@ class SurfacePainter extends CustomPainter {
           depth: depth(at(to)) - 0.35,
         ));
       }
-      final name = TextPainter(
-        text: TextSpan(
-          text: const ['x', 'y', 'z'][axis],
-          style: TextStyle(
-            fontFamily: 'Console',
-            fontSize: labelSize,
-            color: Palette.ink,
-          ),
-        ),
-        textDirection: TextDirection.ltr,
-      )..layout();
+      final name = axisText(
+        const ['x', 'y', 'z'][axis],
+        labelSize,
+        Palette.ink,
+      );
       labels.add((
         text: name,
         at:
@@ -406,16 +401,18 @@ class SurfacePainter extends CustomPainter {
     Canvas canvas,
     Size size,
     Projection projection,
-    SceneMesh mesh,
+    SceneFrame mesh,
     List<_AxisLine> axisLines,
     List<_AxisLabel> labels,
   ) {
     const meshLineOpacity = 0.35;
-    final count = mesh.vertexCount;
+    final count = mesh.front.length;
     final xs = Float32List(count);
     final ys = Float32List(count);
     final depths = Float32List(count);
-    projection.projectAll(mesh.positions, xs, ys, depths);
+    // Until the scene for a new zoom is ready, the previous one is resized.
+    final resize = camera.value.zoom / mesh.zoom;
+    projection.projectAll(mesh.positions, resize, xs, ys, depths);
 
     final corners = mesh.triangles;
     final edges = model.options.contains(GraphOption.mesh)
@@ -470,8 +467,8 @@ class SurfacePainter extends CustomPainter {
       order[starts[bucketOf[item]]++] = item;
     }
 
-    final front = scene.front;
-    final back = scene.back;
+    final front = mesh.front;
+    final back = mesh.back;
     final positions = mesh.positions;
     final sweep = _sweep;
     final axisColor = Palette.soft.toARGB32();
@@ -569,9 +566,8 @@ class SurfacePainter extends CustomPainter {
     }
   }
 
-  static void _paintLabel(Canvas canvas, _AxisLabel label) => label.text
-    ..paint(canvas, label.at)
-    ..dispose();
+  static void _paintLabel(Canvas canvas, _AxisLabel label) =>
+      label.text.paint(canvas, label.at);
 
   @override
   bool shouldRepaint(SurfacePainter oldDelegate) =>

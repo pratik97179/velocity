@@ -1,22 +1,27 @@
 import 'dart:math';
+import 'dart:ui';
 
 import 'package:flutter/foundation.dart';
 
 import 'equation.dart';
+import 'palette.dart';
 
 /// Two ways to look at the same equations.
 enum GraphSpace { flat, solid }
 
 /// What the user can show or hide on the graph.
-enum GraphOption { colour, grid, numbers, shadow, mesh, handles }
+enum GraphOption { rate, grid, numbers, shadow, mesh, handles }
 
 /// One equation card.
 class PlotItem {
-  PlotItem(this.source) {
+  PlotItem(this.source, this.color) {
     _parse();
   }
 
   String source;
+
+  /// Tells this graph apart from the others.
+  final Color color;
   bool isVisible = true;
 
   /// The last valid version, kept while the text is only half typed.
@@ -52,7 +57,7 @@ class GraphModel extends ChangeNotifier {
   static const double maxTurns = 6;
 
   /// Every equation. 2D and 3D both show all of them.
-  final List<PlotItem> items = [PlotItem('y = x')];
+  final List<PlotItem> items = [PlotItem('y = x', Palette.graphs.first)];
 
   final Map<String, Parameter> parameters = {};
   final Set<GraphOption> options = {...GraphOption.values};
@@ -91,8 +96,14 @@ class GraphModel extends ChangeNotifier {
   /// Selects an empty equation, ready to type into.
   void add() {
     _selected = items.where((item) => item.source.trim().isEmpty).firstOrNull;
-    if (_selected == null) items.add(_selected = PlotItem(''));
+    if (_selected == null) items.add(_selected = PlotItem('', _nextColor()));
     notifyListeners();
+  }
+
+  /// The colour that the fewest graphs use.
+  Color _nextColor() {
+    int uses(Color color) => items.where((item) => item.color == color).length;
+    return Palette.graphs.reduce((a, b) => uses(b) < uses(a) ? b : a);
   }
 
   void edit(PlotItem item, String source) {

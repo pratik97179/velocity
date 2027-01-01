@@ -9,6 +9,7 @@ Type any equation and Velocity works out what it describes and draws it, coloure
 - **One list, two views:** 2D and 3D show the same equations. Switch at any time.
 - **Free typing:** curves, polar curves, relations, surfaces and closed shapes are recognised from what you type.
 - **Speed colours:** blue is slowest or flattest, then green, yellow and red for fastest or steepest.
+- **Graph colours:** turn off "rate" to show each graph in its own colour, which also marks its small drawing.
 - **Sliders for letters:** any free letter, such as `a` in `y = a cos(x)`, gets its own slider.
 - **Handles:** drag a point on the graph to change a letter directly.
 - **Endless graphs:** zooming out always shows more.

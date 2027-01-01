@@ -130,12 +130,15 @@ class _GraphScreenState extends State<GraphScreen>
             duration: const Duration(milliseconds: 200),
             child: Stack(
               children: [
-                if (_model.options.contains(GraphOption.colour))
-                  Positioned(
-                    left: _margin + 4,
-                    top: top,
-                    height: _topBarHeight,
-                    child: IgnorePointer(
+                Positioned(
+                  left: _margin + 4,
+                  top: top,
+                  height: _topBarHeight,
+                  child: IgnorePointer(
+                    child: Visibility(
+                      // Always in the tree, so that the widgets after it keep
+                      // their state when it is hidden.
+                      visible: _model.options.contains(GraphOption.rate),
                       child: Center(
                         child: ColourLegend(
                           model: _model,
@@ -144,6 +147,7 @@ class _GraphScreenState extends State<GraphScreen>
                       ),
                     ),
                   ),
+                ),
                 Positioned(
                   right: _margin,
                   top: top,

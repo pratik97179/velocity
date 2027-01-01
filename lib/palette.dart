@@ -16,6 +16,18 @@ abstract final class Palette {
   static const Color axis = Color(0xFF8791A5);
   static const Color error = Color(0xFFFF9D94);
 
+  /// Colours that tell graphs apart.
+  static const List<Color> graphs = [
+    Color(0xFF5B8DEF),
+    Color(0xFFF2B84B),
+    Color(0xFF4CC38A),
+    Color(0xFFEC6FA9),
+    Color(0xFFA48BF5),
+    Color(0xFFF0774E),
+    Color(0xFF45C5DB),
+    Color(0xFFB7CF4C),
+  ];
+
   /// Slow to fast, or flat to steep.
   static const List<Color> speed = [
     Color(0xFF5B8DEF),

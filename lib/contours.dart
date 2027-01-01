@@ -81,11 +81,47 @@ class ContourGrid {
     double level,
   ) {
     if (!from.isFinite || !to.isFinite || (from > 0) == (to > 0)) return null;
-    final share = from / (from - to);
-    final x = fromX + (toX - fromX) * share;
-    final y = fromY + (toY - fromY) * share;
-    // The sign also flips at a break such as 1/x, but there it is not near 0.
-    final between = (_valueAt(x, y) - level).abs();
-    return between <= math.max(from.abs(), to.abs()) ? Offset(x, y) : null;
+    final share = findCrossing(
+      from,
+      to,
+      (share) =>
+          _valueAt(
+            fromX + (toX - fromX) * share,
+            fromY + (toY - fromY) * share,
+          ) -
+          level,
+    );
+    return share == null
+        ? null
+        : Offset(fromX + (toX - fromX) * share, fromY + (toY - fromY) * share);
   }
+}
+
+/// Finds where a value that is [from] at 0 and [to] at 1 crosses zero, as a
+/// share of the way.
+///
+/// Returns null where the sign flips without passing zero, as at the breaks of
+/// tan(x) and 1/x.
+double? findCrossing(
+  double from,
+  double to,
+  double Function(double share) valueAt,
+) {
+  // On the way to a break the value only grows, so it stays above this.
+  final limit = math.min(from.abs(), to.abs()) * 0.9;
+  var share = from / (from - to);
+  var value = valueAt(share);
+  if (value.abs() <= limit) return share;
+  var (low, high) = (0.0, 1.0);
+  for (var step = 0; step < 10 && value.isFinite; step++) {
+    if ((value > 0) == (from > 0)) {
+      low = share;
+    } else {
+      high = share;
+    }
+    share = (low + high) / 2;
+    value = valueAt(share);
+    if (value.abs() <= limit) return share;
+  }
+  return null;
 }

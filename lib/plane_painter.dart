@@ -40,17 +40,33 @@ double gridStep(double minimum) {
 TextPainter gridLabel(int index, double step, double fontSize) {
   // The small offset absorbs rounding error at exact powers of ten.
   final exponent = (math.log(step) / math.ln10 + 1e-9).floor();
-  return TextPainter(
-    text: TextSpan(
-      text: (index * step).toStringAsFixed(math.max(0, -exponent)),
-      style: TextStyle(
-        fontFamily: 'Console',
-        fontSize: fontSize,
-        color: Palette.dim,
+  return axisText(
+    (index * step).toStringAsFixed(math.max(0, -exponent)),
+    fontSize,
+    Palette.dim,
+  );
+}
+
+final Map<(String, double, Color), TextPainter> _texts = {};
+
+/// Text that is laid out once and then reused, because the same few numbers are
+/// drawn on every frame. Shared, so do not dispose it.
+TextPainter axisText(String text, double fontSize, Color color) {
+  if (_texts.length > 500) _texts.clear();
+  return _texts.putIfAbsent(
+    (text, fontSize, color),
+    () => TextPainter(
+      text: TextSpan(
+        text: text,
+        style: TextStyle(
+          fontFamily: 'Console',
+          fontSize: fontSize,
+          color: color,
+        ),
       ),
-    ),
-    textDirection: TextDirection.ltr,
-  )..layout();
+      textDirection: TextDirection.ltr,
+    )..layout(),
+  );
 }
 
 /// Converts between graph units and canvas pixels. The [stage] is the part of
@@ -249,7 +265,8 @@ void paintLevels(
   required Size size,
   required double cell,
   required double strokeWidth,
-  required bool hasColour,
+  required bool showsRate,
+  required Color color,
   double opacity = 1,
   int levels = 12,
 }) {
@@ -280,7 +297,7 @@ void paintLevels(
   }
 
   Color colorAt(double position) =>
-      hasColour ? Palette.speedAt(position) : Palette.ink;
+      showsRate ? Palette.speedAt(position) : color;
 
   switch (equation.kind) {
     case EquationKind.surface:
@@ -304,7 +321,7 @@ void paintLevels(
         draw(sample(), 0, colorAt((i + reach) / (2 * reach)));
       }
     default:
-      draw(sample(), 0, Palette.ink);
+      draw(sample(), 0, color);
   }
 }
 
@@ -337,7 +354,7 @@ class PlanePainter extends CustomPainter {
     for (final item in model.items) {
       final equation = item.equation;
       if (!item.isVisible || equation == null) continue;
-      final opacity = item == model.selected ? 1.0 : 0.5;
+      final opacity = item == model.selected ? 1.0 : 0.65;
       final curve = PlaneCurve.of(
         equation,
         model.values,
@@ -353,7 +370,8 @@ class PlanePainter extends CustomPainter {
           size: size,
           cell: equation.kind == EquationKind.solid ? 8 : 6,
           strokeWidth: equation.kind.usesHeight ? 1.8 : 2.5,
-          hasColour: model.options.contains(GraphOption.colour),
+          showsRate: model.options.contains(GraphOption.rate),
+          color: item.color,
           // There is no drawing order to follow, so it fades in.
           opacity: opacity * progress.value,
         );
@@ -366,7 +384,7 @@ class PlanePainter extends CustomPainter {
         clip: Offset.zero & size,
         samples: 600,
         strokeWidth: 3,
-        color: model.options.contains(GraphOption.colour) ? null : Palette.ink,
+        color: model.options.contains(GraphOption.rate) ? null : item.color,
         opacity: opacity,
         progress: progress.value,
         showTip: isRunning,
@@ -445,7 +463,6 @@ class PlanePainter extends CustomPainter {
       final label = gridLabel(i, step, labelSize);
       widest = math.max(widest, label.width);
       height = label.height;
-      label.dispose();
     }
     final every = math.max(
       1,
@@ -469,15 +486,13 @@ class PlanePainter extends CustomPainter {
       final place = _nearestInside(from, to, onAxis, area);
       if (place == null) continue;
       final label = gridLabel(i, step, labelSize);
-      label
-        ..paint(
-          canvas,
-          place +
-              (isAcross
-                  ? Offset(-label.width / 2, _labelGap)
-                  : Offset(-label.width - _labelGap, -label.height / 2)),
-        )
-        ..dispose();
+      label.paint(
+        canvas,
+        place +
+            (isAcross
+                ? Offset(-label.width / 2, _labelGap)
+                : Offset(-label.width - _labelGap, -label.height / 2)),
+      );
     }
   }
 
