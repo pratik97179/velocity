@@ -34,9 +34,16 @@ class _EquationStripState extends State<EquationStrip> {
   void initState() {
     super.initState();
     _shown = _model.selected;
-    // The saved selection may not be the first equation.
-    _scrollToShown(Duration.zero);
     _model.addListener(_showSelected);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Turning the phone changes how wide a card is, and with that the place of
+    // the selected one. A saved selection also starts out of view.
+    MediaQuery.sizeOf(context);
+    _scrollToShown(Duration.zero);
   }
 
   @override

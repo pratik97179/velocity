@@ -428,11 +428,13 @@ class PlanePainter extends CustomPainter {
     drawRow(0, axisPaint);
 
     if (!model.options.contains(GraphOption.numbers)) return;
+    final screen = Offset.zero & transform.size;
     final alongX = at(1, 0) - at(0, 0);
     _paintNumbers(
       canvas,
       linesIn(bounds.left, bounds.right).toList(),
       step,
+      screen: screen,
       spacing: alongX / alongX.distance * step * transform.scale,
       lineAt: (x) => (at(x, bounds.top), at(x, bounds.bottom), at(x, 0)),
     );
@@ -441,17 +443,20 @@ class PlanePainter extends CustomPainter {
       canvas,
       linesIn(bounds.top, bounds.bottom).toList(),
       step,
+      screen: screen,
       spacing: alongY / alongY.distance * step * transform.scale,
       lineAt: (y) => (at(bounds.left, y), at(bounds.right, y), at(0, y)),
     );
   }
 
-  /// Writes a number where each grid line meets the other axis, or as close to
-  /// it as the [stage] allows. Numbers stay upright when the graph is turned.
+  /// Writes a number where each grid line meets the other axis, all the way
+  /// across the [screen]. An axis that is out of view has its numbers at the
+  /// edge of the [stage]. Numbers stay upright when the graph is turned.
   void _paintNumbers(
     Canvas canvas,
     List<int> lines,
     double step, {
+    required Rect screen,
     required Offset spacing,
     required (Offset, Offset, Offset) Function(double at) lineAt,
   }) {
@@ -474,17 +479,25 @@ class PlanePainter extends CustomPainter {
           .ceil(),
     );
     final isAcross = spacing.dx.abs() >= spacing.dy.abs();
-    final area = Rect.fromLTRB(
+    // Leaves room for the numbers themselves.
+    final inner = Rect.fromLTRB(
       stage.left + (isAcross ? 0 : widest + 2 * _labelGap),
       stage.top,
       stage.right - _labelGap,
       stage.bottom - (isAcross ? height + _labelGap : 0),
     );
+    final area = isAcross
+        ? Rect.fromLTRB(screen.left, inner.top, screen.right, inner.bottom)
+        : Rect.fromLTRB(inner.left, screen.top, inner.right, screen.bottom);
+    final axisStart = lineAt(lines.first * step).$3;
+    final axisEnd = lineAt(lines.last * step).$3;
+    final showsAxis =
+        _nearestInside(axisStart, axisEnd, axisStart, inner) != null;
     for (final i in lines) {
       if (i == 0 || i % every != 0) continue;
       final (from, to, onAxis) = lineAt(i * step);
-      final place = _nearestInside(from, to, onAxis, area);
-      if (place == null) continue;
+      final place = showsAxis ? onAxis : _nearestInside(from, to, onAxis, area);
+      if (place == null || !screen.contains(place)) continue;
       final label = gridLabel(i, step, labelSize);
       label.paint(
         canvas,

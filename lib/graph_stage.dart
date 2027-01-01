@@ -251,6 +251,7 @@ class _GraphStageState extends State<GraphStage> {
       builder: (context, constraints) {
         _size = constraints.biggest;
         _fitScene();
+        final controlInset = _size.width - widget.stage.right + 6;
         return Stack(
           fit: StackFit.expand,
           children: [
@@ -309,7 +310,7 @@ class _GraphStageState extends State<GraphStage> {
               ),
             ),
             Positioned(
-              right: 6,
+              right: controlInset,
               top: widget.stage.bottom - 50,
               child: IconButton(
                 onPressed: _resetView,
@@ -324,7 +325,7 @@ class _GraphStageState extends State<GraphStage> {
             ),
             if (!_isFlat)
               Positioned(
-                right: 6,
+                right: controlInset,
                 top: widget.stage.top,
                 height: widget.stage.height,
                 child: Center(
