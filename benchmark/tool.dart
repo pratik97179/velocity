@@ -9,7 +9,7 @@ import 'stats.dart';
 const String _help = '''
 Measures how fast the app is on a real phone.
 
-  dart benchmark/tool.dart record  [scenario...]   Record your touches, once.
+  dart benchmark/tool.dart record  [scenario...]   Record your touches. Goes on with what is missing.
   dart benchmark/tool.dart measure [scenario...]   Replay them and save the results.
   dart benchmark/tool.dart compare [old new]       Compare two result files.
   dart benchmark/tool.dart versus  <commit>        Compare a commit with the code as it is now.
@@ -39,7 +39,8 @@ Future<void> main(List<String> arguments) async {
   try {
     switch (command) {
       case 'record':
-        await _record(await _device(options), _known(names));
+        _known(names);
+        await _record(await _device(options), names);
       case 'measure':
         await _measure(await _device(options), _known(names), runs);
       case 'compare':
@@ -59,7 +60,12 @@ Future<void> main(List<String> arguments) async {
         stdout.write(_help);
     }
   } on Object catch (error) {
-    stderr.writeln(error);
+    stderr.writeln(
+      '$error'.contains('disposed')
+          ? '\nThe connection to the phone was lost. Run the same command '
+                'again, and try another cable if it keeps happening.\n($error)'
+          : error,
+    );
     exitCode = 1;
   }
   await _input.cancel();
@@ -114,53 +120,75 @@ Future<String> _ask(String question) async {
   return _input.current.trim();
 }
 
+const Duration _longest = Duration(seconds: 90);
+
+/// Without names, records what is still missing.
 Future<void> _record(String device, List<String> names) async {
   final phone = await Phone.start(device);
   try {
-    for (final name in names) {
-      final scenario = scenarios[name]!;
-      var isDone = false;
-      while (!isDone) {
-        final start = await phone.call('prepare', {
-          'equations': jsonEncode(scenario.equations),
-          'is3D': '${scenario.is3D}',
-        });
-        await phone.call('open', {'model': jsonEncode(start)});
-        stdout.writeln('\n$name');
-        for (final step in scenario.steps) {
-          stdout.writeln('  - $step');
-        }
-        await _ask(
-          'Press Enter here, then use the phone for 20 to 30 seconds.',
-        );
-        await phone.call('startRecording');
-        await _ask('Recording. Press Enter when you are done.');
-        final recorded =
-            await phone.call('stopRecording') as Map<String, Object?>;
-        final recording = {
-          'recorded': DateTime.now().toIso8601String(),
-          'screen': phone.info['screen'],
-          'start': start,
-          ...recorded,
-        };
-        stdout.writeln('Checking it by replaying. Do not touch the phone...');
-        final (:end, run: _, timeline: _) = await _replay(phone, recording);
-        isDone = matches(recording['end'], end);
-        if (isDone) {
-          _write(_recordingFile(phone, name), recording);
-          stdout.writeln('Saved.');
-        } else {
-          stdout.writeln('The replay ended differently:');
-          stdout.writeln('  recorded ${jsonEncode(recording['end'])}');
-          stdout.writeln('  replayed ${jsonEncode(end)}');
-          final answer = await _ask('Press Enter to try again, or type skip: ');
-          isDone = answer == 'skip';
-        }
-      }
+    final chosen = names.isNotEmpty
+        ? names
+        : scenarios.keys
+              .where((name) => !_recordingFile(phone, name).existsSync())
+              .toList();
+    for (final (i, name) in chosen.indexed) {
+      stdout.writeln('\n$name (${i + 1} of ${chosen.length})');
+      while (!await _recordOne(phone, name)) {}
     }
+    stdout.writeln('\nFinished. Next: dart benchmark/tool.dart measure');
   } finally {
     await phone.stop();
   }
+}
+
+/// Returns whether to go on with the next scenario.
+Future<bool> _recordOne(Phone phone, String name) async {
+  final scenario = scenarios[name]!;
+  final start = await phone.call('prepare', {
+    'equations': jsonEncode(scenario.equations),
+    'is3D': '${scenario.is3D}',
+  });
+  await phone.call('open', {'model': jsonEncode(start)});
+  for (final step in scenario.steps) {
+    stdout.writeln('  - $step');
+  }
+  await _ask('Press Enter here, then use the phone for 20 to 30 seconds.');
+  await phone.call('startRecording');
+  stdout.write('Recording. Press Enter when you are done.');
+  var isStopped = false;
+  final stopped = _input.moveNext().then((_) => isStopped = true);
+  await Future.any([stopped, Future<void>.delayed(_longest)]);
+  final recorded = await phone.call('stopRecording') as Map<String, Object?>;
+  if (!isStopped) {
+    stdout.write(
+      '\nStopped after ${_longest.inSeconds} seconds, which is plenty. Press Enter.',
+    );
+    await stopped;
+  }
+  final recording = {
+    'recorded': DateTime.now().toIso8601String(),
+    'screen': phone.info['screen'],
+    'start': start,
+    ...recorded,
+  };
+  // Saved before the check, so a lost connection cannot lose it.
+  final file = _recordingFile(phone, name);
+  _write(file, recording);
+  final seconds = (recorded['length']! as int) ~/ 1000000 + 5;
+  stdout.writeln(
+    'Saved. Checking it by replaying, about $seconds seconds. '
+    'Do not touch the phone...',
+  );
+  final end = (await _play(phone, recording))['end'];
+  if (matches(recording['end'], end)) {
+    stdout.writeln('It works.');
+    return true;
+  }
+  file.deleteSync();
+  stdout.writeln('The replay ended differently, so it was removed:');
+  stdout.writeln('  recorded ${jsonEncode(recording['end'])}');
+  stdout.writeln('  replayed ${jsonEncode(end)}');
+  return await _ask('Press Enter to try again, or type skip: ') == 'skip';
 }
 
 /// Loads a recording and makes sure that it fits the phone.
@@ -178,10 +206,11 @@ Map<String, Object?> _load(Phone phone, String name) {
   return recording;
 }
 
-Future<
-  ({Object? end, Map<String, double> run, List<Map<String, Object?>> timeline})
->
-_replay(Phone phone, Map<String, Object?> recording) async {
+/// Starts from where the recording started, and repeats it.
+Future<Map<String, Object?>> _play(
+  Phone phone,
+  Map<String, Object?> recording,
+) async {
   await phone.call('open', {'model': jsonEncode(recording['start'])});
   await phone.memory();
   await phone.clearTimeline();
@@ -189,7 +218,16 @@ _replay(Phone phone, Map<String, Object?> recording) async {
     'recording': jsonEncode({
       for (final key in ['length', 'touches', 'texts']) key: recording[key],
     }),
-  }) as Map<String, Object?>;
+  });
+  return result! as Map<String, Object?>;
+}
+
+/// Plays a recording and measures it.
+Future<
+  ({Object? end, Map<String, double> run, List<Map<String, Object?>> timeline})
+>
+_replay(Phone phone, Map<String, Object?> recording) async {
+  final result = await _play(phone, recording);
   final timeline = await phone.timeline();
   final run = summarize(
     result,

@@ -13,8 +13,9 @@ dart benchmark/tool.dart record
 ```
 
 Shows what to do for each scenario, records it, and replays it once to check
-that the recording works. Needed once per kind of phone, and again when buttons
-or cards move.
+that the recording works. Run it again to go on with what is missing, or name
+a scenario to record it again. Needed once per kind of phone, and again when
+buttons or cards move.
 
 ```bash
 dart benchmark/tool.dart measure

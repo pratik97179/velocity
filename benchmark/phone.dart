@@ -69,7 +69,13 @@ class Phone {
     final (appId, address) = await ready.future;
     final service = await vmServiceConnectUri(address);
     final isolate = await _findApp(service);
-    await service.setVMTimelineFlags(['Dart', 'Embedder', 'GC']);
+    // The engine alone writes megabytes every second, so it only takes part when
+    // somebody is looking.
+    await service.setVMTimelineFlags([
+      'Dart',
+      'GC',
+      if (isInspected) 'Embedder',
+    ]);
     final info = await _call(service, isolate, 'info', const {});
     return Phone._(
       process,
