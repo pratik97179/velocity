@@ -1,3 +1,4 @@
+import 'dart:developer';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -362,6 +363,7 @@ class PlanePainter extends CustomPainter {
         turns: model.turns,
       );
       if (curve == null) {
+        Timeline.startSync('2D contours');
         paintLevels(
           canvas,
           equation,
@@ -375,6 +377,7 @@ class PlanePainter extends CustomPainter {
           // There is no drawing order to follow, so it fades in.
           opacity: opacity * progress.value,
         );
+        Timeline.finishSync();
         continue;
       }
       paintCurve(

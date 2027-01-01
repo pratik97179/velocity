@@ -1,3 +1,4 @@
+import 'dart:developer';
 import 'dart:math';
 import 'dart:ui';
 
@@ -32,7 +33,10 @@ class PlotItem {
 
   void _parse() {
     try {
-      equation = Equation.parse(source);
+      equation = Timeline.timeSync(
+        'Parse equation',
+        () => Equation.parse(source),
+      );
       error = null;
     } on EquationException catch (exception) {
       error = exception;

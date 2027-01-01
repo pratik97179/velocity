@@ -1,4 +1,7 @@
+import 'dart:developer';
+
 import 'package:flutter/foundation.dart';
+import 'package:flutter/scheduler.dart';
 
 import 'graph_model.dart';
 import 'scene_frame.dart';
@@ -30,6 +33,9 @@ class SurfaceScene extends ChangeNotifier {
   }
 
   bool _isStale = false;
+
+  /// Measures how long the oldest change not on screen yet has been waiting.
+  TimelineTask? _wait;
   bool _isBuilding = false;
   bool _isDisposed = false;
 
@@ -51,15 +57,21 @@ class SurfaceScene extends ChangeNotifier {
   Future<void> _update() async {
     if (_model.space != GraphSpace.solid) return;
     _isStale = true;
+    _wait ??= TimelineTask()..start('3D wait');
     if (_isBuilding) return;
     _isBuilding = true;
     try {
       while (_isStale && !_isDisposed) {
         _isStale = false;
+        final wait = _wait;
+        _wait = null;
+        final build = TimelineTask()..start('3D build');
         final frame = await compute(buildSceneFrame, _request);
+        build.finish();
         if (_isDisposed) return;
         _frame = frame;
         notifyListeners();
+        SchedulerBinding.instance.addPostFrameCallback((_) => wait?.finish());
       }
     } finally {
       _isBuilding = false;
