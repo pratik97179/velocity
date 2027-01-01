@@ -6,6 +6,9 @@ typedef Values = Float64List;
 
 typedef Evaluator = double Function(Values values);
 
+/// The value of an equation at every height above one point.
+typedef HeightEvaluator = double Function(double z);
+
 const String theta = 'θ';
 
 Values newValues() => Float64List(27);
@@ -51,7 +54,13 @@ class EquationException implements Exception {
 }
 
 class Equation {
-  const Equation._(this.source, this.kind, this.evaluate, this.parameters);
+  const Equation._(
+    this.source,
+    this.kind,
+    this.evaluate,
+    this.alongZ,
+    this.parameters,
+  );
 
   /// Works out what kind of graph [source] describes.
   ///
@@ -153,12 +162,13 @@ class Equation {
       source,
       kind,
       needsPolar ? _withPolar(evaluate) : evaluate,
+      needsPolar ? _withPolar(expression.alongZ) : expression.alongZ,
       _parametersOf(expression.variables),
     );
   }
 
   /// Fills in r and θ from x and y.
-  static Evaluator _withPolar(Evaluator evaluate) {
+  static T Function(Values) _withPolar<T>(T Function(Values) evaluate) {
     final x = variableIndex('x');
     final y = variableIndex('y');
     final r = variableIndex('r');
@@ -184,14 +194,29 @@ class Equation {
   /// The value of f, or left side minus right side for an implicit equation.
   final Evaluator evaluate;
 
+  /// Like [evaluate], for many heights above the same point. Everything that
+  /// does not depend on z is worked out only once.
+  final HeightEvaluator Function(Values values) alongZ;
+
   /// Letters that need a value from the user, such as a in y = ax.
   final List<String> parameters;
 }
 
 class _Expression {
-  const _Expression(this.evaluate, this.variables, {this.name});
+  const _Expression(this.evaluate, this.variables, {this.name, this._alongZ});
 
   final Evaluator evaluate;
+
+  /// Set when the value depends on z.
+  final HeightEvaluator Function(Values values)? _alongZ;
+
+  HeightEvaluator alongZ(Values values) {
+    final alongZ = _alongZ;
+    if (alongZ != null) return alongZ(values);
+    final value = evaluate(values);
+    return (_) => value;
+  }
+
   final Set<String> variables;
 
   /// Set when the expression is a single variable and nothing else.
@@ -385,7 +410,15 @@ class _Parser {
     final constant = _constants[name];
     if (constant != null) return _Expression((_) => constant, const {});
     final index = variableIndex(name);
-    return _Expression((values) => values[index], {name}, name: name);
+    return _Expression(
+      (values) => values[index],
+      {name},
+      name: name,
+      alongZ: name == 'z'
+          ? (_) =>
+                (z) => z
+          : null,
+    );
   }
 
   _Expression _untilClosed() {
@@ -401,7 +434,16 @@ class _Parser {
     double Function(double) function,
   ) {
     final evaluate = inner.evaluate;
-    return _Expression((values) => function(evaluate(values)), inner.variables);
+    return _Expression(
+      (values) => function(evaluate(values)),
+      inner.variables,
+      alongZ: inner._alongZ == null
+          ? null
+          : (values) {
+              final value = inner.alongZ(values);
+              return (z) => function(value(z));
+            },
+    );
   }
 
   static _Expression _combine(
@@ -414,6 +456,13 @@ class _Parser {
     return _Expression(
       (values) => operation(a(values), b(values)),
       left.variables.union(right.variables),
+      alongZ: left._alongZ == null && right._alongZ == null
+          ? null
+          : (values) {
+              final a = left.alongZ(values);
+              final b = right.alongZ(values);
+              return (z) => operation(a(z), b(z));
+            },
     );
   }
 }

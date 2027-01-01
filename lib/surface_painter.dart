@@ -290,7 +290,8 @@ class SurfacePainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty || stage.isEmpty) return;
     canvas.clipRect(Offset.zero & size);
-    final mesh = scene.frame;
+    // Drawing it in step by step is a movement too.
+    final mesh = progress.value < 1 ? scene.light : scene.frame;
     final projection = Projection(camera.value, stage);
     final (lines, labels) = _buildAxes(projection);
     _paintGraphs(canvas, size, projection, mesh, lines, labels);

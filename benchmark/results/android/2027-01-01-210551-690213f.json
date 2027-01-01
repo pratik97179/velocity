@@ -1,0 +1,131 @@
+{
+  "note": "Generated touches, trials/android/heavy-2d-flower.json. Before sharing work between the slices of a z graph.",
+  "date": "2027-01-01T21:05:51.503359",
+  "commit": "690213f",
+  "uncommitted": [
+    "lib/graph_model.dart"
+  ],
+  "flutter": "3.47.9",
+  "system": "android",
+  "version": "IV2201_11_F.64",
+  "refreshRate": 90.0,
+  "screen": [
+    1080.0,
+    2352.0,
+    3.0,
+    0.0,
+    107.0,
+    0.0,
+    0.0
+  ],
+  "scenarios": {
+    "heavy-2d": {
+      "equations": [
+        "z^2 = tan(x + sin(y)) + r cos(5theta) - x^3/20 + sqrt(abs(x y))"
+      ],
+      "recorded": "2027-01-01T21:00:00.000000",
+      "runs": [
+        {
+          "frames": 38.0,
+          "missed": 42.10526315789473,
+          "memory": 9.09710693359375,
+          "cleanups": 167.0,
+          "ui.p50": 0.448,
+          "ui.p90": 87.449,
+          "ui.p99": 165.392,
+          "ui.worst": 165.392,
+          "raster.p50": 4.23,
+          "raster.p90": 6.138,
+          "raster.p99": 16.73,
+          "raster.worst": 16.73,
+          "contours.p50": 83.149,
+          "contours.p90": 116.44,
+          "contours.worst": 164.103,
+          "touch.p50": 21.136,
+          "touch.p99": 156.209,
+          "touch.worst": 164.435
+        },
+        {
+          "frames": 34.0,
+          "missed": 32.35294117647059,
+          "memory": 9.103530883789062,
+          "cleanups": 108.0,
+          "ui.p50": 0.519,
+          "ui.p90": 94.552,
+          "ui.p99": 253.954,
+          "ui.worst": 253.954,
+          "raster.p50": 5.966,
+          "raster.p90": 10.262,
+          "raster.p99": 11.406,
+          "raster.worst": 11.406,
+          "contours.p50": 86.962,
+          "contours.p90": 232.379,
+          "contours.worst": 240.059,
+          "touch.p50": 38.506,
+          "touch.p99": 243.298,
+          "touch.worst": 251.594
+        },
+        {
+          "frames": 40.0,
+          "missed": 25.0,
+          "memory": 9.109664916992188,
+          "cleanups": 106.0,
+          "ui.p50": 0.522,
+          "ui.p90": 89.185,
+          "ui.p99": 242.219,
+          "ui.worst": 242.219,
+          "raster.p50": 6.251,
+          "raster.p90": 9.439,
+          "raster.p99": 10.539,
+          "raster.worst": 10.539,
+          "contours.p50": 85.488,
+          "contours.p90": 225.103,
+          "contours.worst": 227.704,
+          "touch.p50": 32.71,
+          "touch.p99": 231.229,
+          "touch.worst": 239.457
+        },
+        {
+          "frames": 34.0,
+          "missed": 35.294117647058826,
+          "memory": 9.117996215820312,
+          "cleanups": 117.0,
+          "ui.p50": 0.561,
+          "ui.p90": 98.065,
+          "ui.p99": 238.604,
+          "ui.worst": 238.604,
+          "raster.p50": 7.088,
+          "raster.p90": 10.553,
+          "raster.p99": 12.071,
+          "raster.worst": 12.071,
+          "contours.p50": 84.508,
+          "contours.p90": 213.514,
+          "contours.worst": 223.697,
+          "touch.p50": 35.166,
+          "touch.p99": 227.792,
+          "touch.worst": 237.497
+        },
+        {
+          "frames": 35.0,
+          "missed": 28.57142857142857,
+          "memory": 9.095413208007812,
+          "cleanups": 106.0,
+          "ui.p50": 0.516,
+          "ui.p90": 103.905,
+          "ui.p99": 237.824,
+          "ui.worst": 237.824,
+          "raster.p50": 7.582,
+          "raster.p90": 9.651,
+          "raster.p99": 10.726,
+          "raster.worst": 10.726,
+          "contours.p50": 87.228,
+          "contours.p90": 223.232,
+          "contours.worst": 223.321,
+          "touch.p50": 33.945,
+          "touch.p99": 232.126,
+          "touch.worst": 233.383
+        }
+      ]
+    }
+  }
+}

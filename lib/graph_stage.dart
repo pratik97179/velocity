@@ -9,6 +9,7 @@ import 'graph_handle.dart';
 import 'graph_model.dart';
 import 'palette.dart';
 import 'plane_painter.dart';
+import 'plane_scene.dart';
 import 'surface_painter.dart';
 import 'surface_scene.dart';
 
@@ -41,7 +42,12 @@ class _GraphStageState extends State<GraphStage> {
   final ValueNotifier<PlaneView> _view = ValueNotifier(const PlaneView());
   final ValueNotifier<Camera> _camera = ValueNotifier(Camera.upright());
   final ValueNotifier<double> _solidZoom = ValueNotifier(1);
-  late final SurfaceScene _scene = SurfaceScene(widget.model, _solidZoom);
+  late final PlaneScene _planeScene = PlaneScene(widget.model, _view);
+  late final SurfaceScene _scene = SurfaceScene(
+    widget.model,
+    _solidZoom,
+    _camera,
+  );
   late Size _size;
 
   // Captured when a drag or pinch starts.
@@ -78,6 +84,7 @@ class _GraphStageState extends State<GraphStage> {
   void dispose() {
     _settle?.cancel();
     _model.removeListener(_scheduleHandles);
+    _planeScene.dispose();
     _scene.dispose();
     _view.dispose();
     _camera.dispose();
@@ -250,7 +257,9 @@ class _GraphStageState extends State<GraphStage> {
     return LayoutBuilder(
       builder: (context, constraints) {
         _size = constraints.biggest;
+        _planeScene.setLayout(_size, widget.stage);
         _fitScene();
+        final controlInset = _size.width - widget.stage.right + 6;
         return Stack(
           fit: StackFit.expand,
           children: [
@@ -269,6 +278,7 @@ class _GraphStageState extends State<GraphStage> {
                     child: CustomPaint(
                       painter: _isFlat
                           ? PlanePainter(
+                              scene: _planeScene,
                               model: _model,
                               progress: widget.progress,
                               view: _view,
@@ -309,7 +319,7 @@ class _GraphStageState extends State<GraphStage> {
               ),
             ),
             Positioned(
-              right: 6,
+              right: controlInset,
               top: widget.stage.bottom - 50,
               child: IconButton(
                 onPressed: _resetView,
@@ -324,7 +334,7 @@ class _GraphStageState extends State<GraphStage> {
             ),
             if (!_isFlat)
               Positioned(
-                right: 6,
+                right: controlInset,
                 top: widget.stage.top,
                 height: widget.stage.height,
                 child: Center(

@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import 'cards.dart';
@@ -21,6 +23,9 @@ class _GraphScreenState extends State<GraphScreen>
   static const double _gap = 8;
   static const double _topBarHeight = 48;
   static const double _narrowWidth = 760;
+
+  /// A phone on its side is lower than this.
+  static const double _shortHeight = 500;
 
   /// Graphs are static for now. This brings back the controls that draw them
   /// step by step.
@@ -100,21 +105,26 @@ class _GraphScreenState extends State<GraphScreen>
   }
 
   Widget _buildContent(Size size, MediaQueryData media, double labelSize) {
-    final isNarrow = size.width < _narrowWidth;
+    final safe = media.padding;
+    final safeWidth = size.width - safe.horizontal;
+    final isNarrow = safeWidth < _narrowWidth;
+    // A phone on its side has no height to spare, so the cards go next to the
+    // graph instead of under it.
+    final isSideways = size.height < _shortHeight && size.width > size.height;
+    final dockWidth = isSideways ? math.min(safeWidth * 0.4, 320.0) : safeWidth;
     const card = GraphCard.defaultHeight;
-    final top = media.padding.top + _margin;
-    final bottom = media.padding.bottom + _margin;
+    final top = safe.top + _margin;
+    final bottom = safe.bottom + _margin;
     final hasSliders = _model.items.any(
       (item) => item.equation?.parameters.isNotEmpty ?? false,
     );
+    final dockHeight =
+        2 * (card + _gap) + (hasSliders ? EquationColumn.sliderExtent : 0);
     final stage = Rect.fromLTRB(
-      0,
+      safe.left + (isSideways ? dockWidth : 0),
       top + _topBarHeight + _gap,
-      size.width,
-      size.height -
-          bottom -
-          2 * (card + _gap) -
-          (hasSliders ? EquationColumn.sliderExtent : 0),
+      size.width - safe.right,
+      size.height - bottom - (isSideways ? 0 : dockHeight),
     );
     return Stack(
       children: [
@@ -135,7 +145,7 @@ class _GraphScreenState extends State<GraphScreen>
             child: Stack(
               children: [
                 Positioned(
-                  left: _margin + 4,
+                  left: safe.left + _margin + 4,
                   top: top,
                   height: _topBarHeight,
                   child: IgnorePointer(
@@ -153,7 +163,7 @@ class _GraphScreenState extends State<GraphScreen>
                   ),
                 ),
                 Positioned(
-                  right: _margin,
+                  right: safe.right + _margin,
                   top: top,
                   child: ViewControls(
                     model: _model,
@@ -162,13 +172,14 @@ class _GraphScreenState extends State<GraphScreen>
                   ),
                 ),
                 Positioned(
-                  left: 0,
-                  right: 0,
+                  left: safe.left,
+                  width: dockWidth,
                   bottom: media.viewInsets.bottom > 0
                       ? media.viewInsets.bottom + _gap
                       : bottom,
                   child: _buildDock(
                     isNarrow,
+                    isPaged: isNarrow || isSideways,
                     isTyping: media.viewInsets.bottom > 0,
                   ),
                 ),
@@ -182,12 +193,16 @@ class _GraphScreenState extends State<GraphScreen>
 
   Widget _buildTime() => DrawingTime(model: _model, animation: _animation);
 
-  Widget _buildDock(bool isNarrow, {required bool isTyping}) {
+  Widget _buildDock(
+    bool isNarrow, {
+    required bool isPaged,
+    required bool isTyping,
+  }) {
     return Column(
       mainAxisSize: MainAxisSize.min,
       spacing: _gap,
       children: [
-        EquationStrip(model: _model, isPaged: isNarrow, margin: _margin),
+        EquationStrip(model: _model, isPaged: isPaged, margin: _margin),
         // The keyboard needs the room.
         if (!isTyping)
           Padding(

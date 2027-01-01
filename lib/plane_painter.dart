@@ -1,4 +1,6 @@
+import 'dart:developer';
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
@@ -6,6 +8,7 @@ import 'contours.dart';
 import 'equation.dart';
 import 'graph_model.dart';
 import 'palette.dart';
+import 'plane_scene.dart';
 
 /// Which part of the 2D graph is visible.
 class PlaneView {
@@ -253,10 +256,268 @@ void paintCurve(
   }
 }
 
-/// Draws an equation that has no drawing order.
+/// The lines of an equation that has no drawing order.
 ///
-/// A relation between x and y is a line. An equation with z is a height map:
-/// each line joins points of equal height, from blue (low) to red (high).
+/// A relation between x and y is a single line. An equation with z is a height
+/// map: each line joins points of equal height.
+class LevelLines {
+  const LevelLines(this.position, this.lines);
+
+  /// From 0 (lowest) to 1 (highest). Null for a relation between x and y.
+  final double? position;
+
+  /// The x and y of every point of each connected line, in pixels.
+  final List<Float32List> lines;
+}
+
+/// Where and how finely to look for lines.
+class LevelGrid {
+  const LevelGrid(this.area, this.cell, {this.split = 1, this.levels = 12});
+
+  /// The part to search, in pixels.
+  final Rect area;
+
+  /// Width of a cell in pixels. Shapes smaller than this can be missed.
+  final double cell;
+
+  /// How many times cells on a line are divided.
+  final int split;
+
+  /// About how many heights a height map shows.
+  final int levels;
+
+  int get columns => (area.width / cell).ceil();
+  int get rows => (area.height / cell).ceil();
+
+  Offset pixelAt(double column, double row) =>
+      area.topLeft + Offset(column * cell, row * cell);
+}
+
+/// The heights that a height map shows: [first] to [last] times [step]. Colours
+/// run from [low] to [high].
+typedef LevelHeights = ({
+  double step,
+  int first,
+  int last,
+  double low,
+  double high,
+});
+
+/// Picks heights that suit what the [grid] covers. Null if there are none, or
+/// if the [equation] is a relation between x and y.
+LevelHeights? levelHeights(
+  Equation equation,
+  Values values,
+  Offset Function(Offset pixel) toGraph,
+  LevelGrid grid,
+) {
+  if (equation.kind == EquationKind.solid) {
+    // Slices through the shape at even heights around z = 0.
+    final area = grid.area;
+    final height = (toGraph(area.topLeft) - toGraph(area.bottomLeft)).distance;
+    final step = gridStep(height / grid.levels / 2);
+    final reach = grid.levels ~/ 2;
+    return (
+      step: step,
+      first: -reach,
+      last: reach,
+      low: -reach * step,
+      high: reach * step,
+    );
+  }
+  if (equation.kind != EquationKind.surface) return null;
+  final found = <double>[];
+  final corners = (grid.columns + 1) * (grid.rows + 1);
+  // Every fifth corner is enough to tell.
+  for (var i = 0; i < corners; i += 5) {
+    final column = i % (grid.columns + 1);
+    final row = i ~/ (grid.columns + 1);
+    final point = toGraph(grid.pixelAt(column.toDouble(), row.toDouble()));
+    values[variableIndex('x')] = point.dx;
+    values[variableIndex('y')] = point.dy;
+    final value = equation.evaluate(values);
+    if (value.isFinite) found.add(value);
+  }
+  if (found.isEmpty) return null;
+  found.sort();
+  // The most extreme 3% at each end is ignored.
+  double at(double share) => found[((found.length - 1) * share).round()];
+  final (low, high) = (at(0.03), at(0.97));
+  if (high - low < 1e-9) return null;
+  final step = gridStep((high - low) / grid.levels);
+  return (
+    step: step,
+    first: (low / step).ceil(),
+    last: (high / step).floor(),
+    low: low,
+    high: high,
+  );
+}
+
+/// Finds the lines on the [grid], at the [heights] from [levelHeights].
+List<LevelLines> traceLevels(
+  Equation equation,
+  Values values,
+  Offset Function(Offset pixel) toGraph,
+  LevelGrid grid, {
+  required LevelHeights? heights,
+}) {
+  final x = variableIndex('x');
+  final y = variableIndex('y');
+  final columns = grid.columns;
+  final rows = grid.rows;
+  void moveTo(double column, double row) {
+    final point = toGraph(grid.pixelAt(column, row));
+    values[x] = point.dx;
+    values[y] = point.dy;
+  }
+
+  double valueAt(double column, double row) {
+    moveTo(column, row);
+    return equation.evaluate(values);
+  }
+
+  LevelLines trace(ContourGrid contours, double level, double? position) {
+    final from = <Offset>[];
+    final to = <Offset>[];
+    contours.trace(level, split: grid.split, (start, end) {
+      from.add(start);
+      to.add(end);
+    });
+    return LevelLines(position, [
+      for (final line in _join(from, to))
+        Float32List.fromList([
+          for (final point in _simplify(line, 0.1 / grid.cell))
+            ...switch (grid.pixelAt(point.dx, point.dy)) {
+              Offset(:final dx, :final dy) => [dx, dy],
+            },
+        ]),
+    ]);
+  }
+
+  if (!equation.kind.usesHeight) {
+    return [trace(ContourGrid(columns, rows, valueAt), 0, null)];
+  }
+  if (heights == null) return const [];
+  final (:step, :first, :last, :low, :high) = heights;
+  double positionOf(int i) => (i * step - low) / (high - low);
+  if (equation.kind == EquationKind.surface) {
+    final contours = ContourGrid(columns, rows, valueAt);
+    return [
+      for (var i = first; i <= last; i++)
+        trace(contours, i * step, positionOf(i)),
+    ];
+  }
+  final slices = ContourSlices(columns, rows, (column, row) {
+    moveTo(column, row);
+    return equation.alongZ(values);
+  });
+  return [
+    for (var i = first; i <= last; i++)
+      trace(slices.at(i * step), 0, positionOf(i)),
+  ];
+}
+
+/// Joins segments that meet into long lines, which are much faster to draw.
+List<List<Offset>> _join(List<Offset> from, List<Offset> to) {
+  final startingAt = <Offset, int>{};
+  for (var i = 0; i < from.length; i++) {
+    startingAt.putIfAbsent(from[i], () => i);
+  }
+  final isUsed = List.filled(from.length, false);
+  final lines = <List<Offset>>[];
+  void follow(int first) {
+    final line = [from[first]];
+    for (int? i = first; i != null && !isUsed[i]; i = startingAt[to[i]]) {
+      isUsed[i] = true;
+      line.add(to[i]);
+    }
+    lines.add(line);
+  }
+
+  final ends = to.toSet();
+  for (var i = 0; i < from.length; i++) {
+    if (!ends.contains(from[i])) follow(i);
+  }
+  // Only closed lines are left.
+  for (var i = 0; i < from.length; i++) {
+    if (!isUsed[i]) follow(i);
+  }
+  return lines;
+}
+
+/// Leaves out points that are within [tolerance] of a straight line between the
+/// points that stay.
+Iterable<Offset> _simplify(List<Offset> line, double tolerance) {
+  final isKept = List.filled(line.length, false);
+  isKept.first = isKept.last = true;
+  final parts = [(0, line.length - 1)];
+  while (parts.isNotEmpty) {
+    final (first, last) = parts.removeLast();
+    final start = line[first];
+    final along = line[last] - start;
+    var farthest = first;
+    var distance = tolerance;
+    for (var i = first + 1; i < last; i++) {
+      final offset = line[i] - start;
+      final share = along == Offset.zero
+          ? 0.0
+          : ((offset.dx * along.dx + offset.dy * along.dy) /
+                    along.distanceSquared)
+                .clamp(0.0, 1.0);
+      final away = (offset - along * share).distance;
+      if (away > distance) {
+        farthest = i;
+        distance = away;
+      }
+    }
+    if (farthest == first) continue;
+    isKept[farthest] = true;
+    parts
+      ..add((first, farthest))
+      ..add((farthest, last));
+  }
+  return [
+    for (final (i, point) in line.indexed)
+      if (isKept[i]) point,
+  ];
+}
+
+/// Adds [lines] to a path that can be drawn many times.
+void addLines(Path path, List<Float32List> lines) {
+  for (final points in lines) {
+    path.moveTo(points[0], points[1]);
+    for (var i = 2; i < points.length; i += 2) {
+      path.lineTo(points[i], points[i + 1]);
+    }
+  }
+}
+
+/// Draws one line of a height map, from blue (low) to red (high), or in
+/// [color] when it has no height or [showsRate] is off.
+void paintLevel(
+  Canvas canvas,
+  Path path,
+  double? position, {
+  required double strokeWidth,
+  required bool showsRate,
+  required Color color,
+  double opacity = 1,
+}) {
+  final shade = position != null && showsRate
+      ? Palette.speedAt(position)
+      : color;
+  canvas.drawPath(
+    path,
+    Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = strokeWidth
+      ..strokeCap = StrokeCap.round
+      ..color = shade.withValues(alpha: opacity),
+  );
+}
+
+/// Finds and draws the lines of an equation at once, for small pictures.
 void paintLevels(
   Canvas canvas,
   Equation equation,
@@ -270,71 +531,41 @@ void paintLevels(
   double opacity = 1,
   int levels = 12,
 }) {
-  final x = variableIndex('x');
-  final y = variableIndex('y');
-  final columns = (size.width / cell).ceil();
-  final rows = (size.height / cell).ceil();
-  ContourGrid sample() => ContourGrid(columns, rows, (column, row) {
-    final point = toGraph(Offset(column * cell, row * cell));
-    values[x] = point.dx;
-    values[y] = point.dy;
-    return equation.evaluate(values);
-  });
-
-  final paint = Paint()
-    ..style = PaintingStyle.stroke
-    ..strokeWidth = strokeWidth
-    ..strokeCap = StrokeCap.round;
-  void draw(ContourGrid grid, double level, Color color) {
+  final grid = LevelGrid(Offset.zero & size, cell, levels: levels);
+  final heights = levelHeights(equation, values, toGraph, grid);
+  for (final lines in traceLevels(
+    equation,
+    values,
+    toGraph,
+    grid,
+    heights: heights,
+  )) {
     final path = Path();
-    grid.trace(
-      level,
-      (from, to) => path
-        ..moveTo(from.dx * cell, from.dy * cell)
-        ..lineTo(to.dx * cell, to.dy * cell),
+    addLines(path, lines.lines);
+    paintLevel(
+      canvas,
+      path,
+      lines.position,
+      strokeWidth: strokeWidth,
+      showsRate: showsRate,
+      color: color,
+      opacity: opacity,
     );
-    canvas.drawPath(path, paint..color = color.withValues(alpha: opacity));
-  }
-
-  Color colorAt(double position) =>
-      showsRate ? Palette.speedAt(position) : color;
-
-  switch (equation.kind) {
-    case EquationKind.surface:
-      final grid = sample();
-      final range = grid.range;
-      if (range == null || range.high - range.low < 1e-9) return;
-      final (:low, :high) = range;
-      final step = gridStep((high - low) / levels);
-      for (var i = (low / step).ceil(); i * step <= high; i++) {
-        draw(grid, i * step, colorAt((i * step - low) / (high - low)));
-      }
-    case EquationKind.solid:
-      // Slices through the shape at even heights around z = 0.
-      final z = variableIndex('z');
-      final height =
-          (toGraph(Offset.zero) - toGraph(Offset(0, size.height))).distance;
-      final step = gridStep(height / levels / 2);
-      final reach = levels ~/ 2;
-      for (var i = -reach; i <= reach; i++) {
-        values[z] = i * step;
-        draw(sample(), 0, colorAt((i + reach) / (2 * reach)));
-      }
-    default:
-      draw(sample(), 0, color);
   }
 }
 
 /// Draws the 2D grid, axes, unit markers and every visible equation.
 class PlanePainter extends CustomPainter {
   PlanePainter({
+    required this.scene,
     required this.model,
     required this.progress,
     required this.view,
     required this.stage,
     required this.labelSize,
-  }) : super(repaint: Listenable.merge([model, progress, view]));
+  }) : super(repaint: Listenable.merge([scene, model, progress, view]));
 
+  final PlaneScene scene;
   final GraphModel model;
   final Animation<double> progress;
   final ValueNotifier<PlaneView> view;
@@ -362,19 +593,9 @@ class PlanePainter extends CustomPainter {
         turns: model.turns,
       );
       if (curve == null) {
-        paintLevels(
-          canvas,
-          equation,
-          model.values,
-          transform.toGraph,
-          size: size,
-          cell: equation.kind == EquationKind.solid ? 8 : 6,
-          strokeWidth: equation.kind.usesHeight ? 1.8 : 2.5,
-          showsRate: model.options.contains(GraphOption.rate),
-          color: item.color,
-          // There is no drawing order to follow, so it fades in.
-          opacity: opacity * progress.value,
-        );
+        Timeline.startSync('2D contours');
+        _paintLevels(canvas, item, transform, opacity * progress.value);
+        Timeline.finishSync();
         continue;
       }
       paintCurve(
@@ -390,6 +611,50 @@ class PlanePainter extends CustomPainter {
         showTip: isRunning,
       );
     }
+  }
+
+  /// Draws the newest lines that are ready, moved to where they belong now.
+  void _paintLevels(
+    Canvas canvas,
+    PlotItem item,
+    PlaneTransform transform,
+    // There is no drawing order to follow, so it fades in.
+    double opacity,
+  ) {
+    final drawing = scene.drawingOf(item);
+    if (drawing == null) return;
+    Offset move(Offset pixel) =>
+        transform.toCanvas(drawing.transform.toGraph(pixel));
+    final origin = move(Offset.zero);
+    final right = move(const Offset(1, 0)) - origin;
+    final down = move(const Offset(0, 1)) - origin;
+    canvas
+      ..save()
+      ..transform(
+        Float64List(16)
+          ..[0] = right.dx
+          ..[1] = right.dy
+          ..[4] = down.dx
+          ..[5] = down.dy
+          ..[10] = 1
+          ..[12] = origin.dx
+          ..[13] = origin.dy
+          ..[15] = 1,
+      );
+    for (final (position, path) in drawing.lines) {
+      paintLevel(
+        canvas,
+        path,
+        position,
+        // Zooming moves lines apart but does not make them thicker.
+        strokeWidth:
+            (drawing.equation.kind.usesHeight ? 1.8 : 2.5) / right.distance,
+        showsRate: model.options.contains(GraphOption.rate),
+        color: item.color,
+        opacity: opacity,
+      );
+    }
+    canvas.restore();
   }
 
   void _paintGrid(Canvas canvas, PlaneTransform transform) {
@@ -428,11 +693,13 @@ class PlanePainter extends CustomPainter {
     drawRow(0, axisPaint);
 
     if (!model.options.contains(GraphOption.numbers)) return;
+    final screen = Offset.zero & transform.size;
     final alongX = at(1, 0) - at(0, 0);
     _paintNumbers(
       canvas,
       linesIn(bounds.left, bounds.right).toList(),
       step,
+      screen: screen,
       spacing: alongX / alongX.distance * step * transform.scale,
       lineAt: (x) => (at(x, bounds.top), at(x, bounds.bottom), at(x, 0)),
     );
@@ -441,17 +708,20 @@ class PlanePainter extends CustomPainter {
       canvas,
       linesIn(bounds.top, bounds.bottom).toList(),
       step,
+      screen: screen,
       spacing: alongY / alongY.distance * step * transform.scale,
       lineAt: (y) => (at(bounds.left, y), at(bounds.right, y), at(0, y)),
     );
   }
 
-  /// Writes a number where each grid line meets the other axis, or as close to
-  /// it as the [stage] allows. Numbers stay upright when the graph is turned.
+  /// Writes a number where each grid line meets the other axis, all the way
+  /// across the [screen]. An axis that is out of view has its numbers at the
+  /// edge of the [stage]. Numbers stay upright when the graph is turned.
   void _paintNumbers(
     Canvas canvas,
     List<int> lines,
     double step, {
+    required Rect screen,
     required Offset spacing,
     required (Offset, Offset, Offset) Function(double at) lineAt,
   }) {
@@ -474,17 +744,25 @@ class PlanePainter extends CustomPainter {
           .ceil(),
     );
     final isAcross = spacing.dx.abs() >= spacing.dy.abs();
-    final area = Rect.fromLTRB(
+    // Leaves room for the numbers themselves.
+    final inner = Rect.fromLTRB(
       stage.left + (isAcross ? 0 : widest + 2 * _labelGap),
       stage.top,
       stage.right - _labelGap,
       stage.bottom - (isAcross ? height + _labelGap : 0),
     );
+    final area = isAcross
+        ? Rect.fromLTRB(screen.left, inner.top, screen.right, inner.bottom)
+        : Rect.fromLTRB(inner.left, screen.top, inner.right, screen.bottom);
+    final axisStart = lineAt(lines.first * step).$3;
+    final axisEnd = lineAt(lines.last * step).$3;
+    final showsAxis =
+        _nearestInside(axisStart, axisEnd, axisStart, inner) != null;
     for (final i in lines) {
       if (i == 0 || i % every != 0) continue;
       final (from, to, onAxis) = lineAt(i * step);
-      final place = _nearestInside(from, to, onAxis, area);
-      if (place == null) continue;
+      final place = showsAxis ? onAxis : _nearestInside(from, to, onAxis, area);
+      if (place == null || !screen.contains(place)) continue;
       final label = gridLabel(i, step, labelSize);
       label.paint(
         canvas,
@@ -526,6 +804,7 @@ class PlanePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(PlanePainter oldDelegate) =>
+      oldDelegate.scene != scene ||
       oldDelegate.model != model ||
       oldDelegate.progress != progress ||
       oldDelegate.view != view ||
