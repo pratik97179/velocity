@@ -91,7 +91,7 @@ class GraphModel extends ChangeNotifier {
   static const double maxTurns = 6;
 
   /// Every equation. 2D and 3D both show all of them.
-  final List<PlotItem> items = [PlotItem('y = x', Palette.graphs.first)];
+  final List<PlotItem> items = [PlotItem('x^3 + y^3 + z^3 = 169', Palette.graphs.first)];
 
   final Map<String, Parameter> parameters = {};
   final Set<GraphOption> options = {...GraphOption.values};
