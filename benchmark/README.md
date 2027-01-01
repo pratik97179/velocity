@@ -39,6 +39,14 @@ Runs a commit and the current code in turns, which is the fairest comparison.
 takes to open, and `inspect <scenario>` replays with DevTools open. Any command
 takes scenario names to limit it, and `--runs=<n>`.
 
+## History
+
+Every command that measures adds a new file to `results/<system>/`, and never
+replaces or removes one. Each file has the commit, the phone system, the
+equations and every single run. Commit them, and the history stays with the code.
+`recordings/trials/` holds the touches of early trials, whose results say so in
+their `note`.
+
 ## Reading the results
 
 - **Calculating** is work on the UI thread, **drawing** is work on the raster

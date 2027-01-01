@@ -84,20 +84,25 @@ List<String> _known(List<String> names) {
 Future<String> _device(Map<String, String> options) async {
   final chosen = options['device'];
   if (chosen != null) return chosen;
-  final result = await Process.run('flutter', ['devices', '--machine']);
-  final text = result.stdout as String;
-  final phones = [
-    for (final device
-        in (jsonDecode(text.substring(text.indexOf('['))) as List).cast<Map>())
-      if (device['emulator'] == false &&
-          RegExp('ios|android').hasMatch('${device['targetPlatform']}'))
-        device,
-  ];
+  final phones = await _phones();
   if (phones.length == 1) return phones.single['id'] as String;
   throw phones.isEmpty
       ? 'No phone found. Connect it with a cable and unlock it.'
       : 'More than one phone is connected. Add one of these:\n'
             '${[for (final phone in phones) '  --device=${phone['id']}  ${phone['name']}'].join('\n')}';
+}
+
+Future<List<Map<String, Object?>>> _phones() async {
+  final result = await Process.run('flutter', ['devices', '--machine']);
+  final text = result.stdout as String;
+  return [
+    for (final device in (jsonDecode(
+      text.substring(text.indexOf('[')),
+    ) as List).cast<Map<String, Object?>>())
+      if (device['emulator'] == false &&
+          RegExp('ios|android').hasMatch('${device['targetPlatform']}'))
+        device,
+  ];
 }
 
 File _recordingFile(Phone phone, String scenario) =>
@@ -271,7 +276,7 @@ Future<String> _git(List<String> arguments) async {
   return (result.stdout as String).trim();
 }
 
-Future<Map<String, Object?>> _describe(Phone phone) async {
+Future<Map<String, Object?>> _describe(Map<String, Object?> info) async {
   final version = await Process.run('flutter', ['--version', '--machine']);
   return {
     'date': DateTime.now().toIso8601String(),
@@ -287,38 +292,58 @@ Future<Map<String, Object?>> _describe(Phone phone) async {
     ])).split('\n').where((name) => name.isNotEmpty).toList(),
     'flutter':
         (jsonDecode(version.stdout as String) as Map)['frameworkVersion'],
-    ...phone.info,
+    ...info,
   };
+}
+
+/// Adds a result to the history. Every file has its own name, so nothing is ever
+/// replaced.
+void _save(Map<String, Object?> about, Object? data, {String kind = ''}) {
+  final [day, time] = (about['date']! as String).split('T');
+  final clock = time.substring(0, 8).replaceAll(':', '');
+  final folder = kind == '' ? '${about['system']}' : '${about['system']}/$kind';
+  final file = File(
+    'benchmark/results/$folder/$day-$clock-${about['commit']}.json',
+  );
+  _write(file, {...about, ...data! as Map<String, Object?>}, isPretty: true);
+  stdout.writeln('\nSaved to ${file.path}');
 }
 
 Future<void> _measure(String device, List<String> names, int count) async {
   final phone = await Phone.start(device);
+  final results = <String, Object?>{};
   try {
     for (final name in names) {
       _load(phone, name);
     }
-    final about = await _describe(phone);
+    final about = await _describe(phone.info);
     stdout.writeln('Do not touch the phone.');
-    final results = <String, Object?>{};
-    for (final name in names) {
-      results[name] = {
-        'recorded': _load(phone, name)['recorded'],
-        'runs': await _runs(phone, name, count),
-      };
+    try {
+      for (final name in names) {
+        final recording = _load(phone, name);
+        results[name] = {
+          'equations': _equations(recording),
+          'recorded': recording['recorded'],
+          'runs': await _runs(phone, name, count),
+        };
+      }
+    } finally {
+      // Keeps what was finished, even if a later scenario fails.
+      if (results.isNotEmpty) {
+        _show(results);
+        _save(about, {'scenarios': results});
+      }
     }
-    final day = (about['date']! as String).split('T');
-    final time = day.last.substring(0, 5).replaceAll(':', '');
-    final file = File(
-      'benchmark/results/${about['system']}/'
-      '${day.first}-$time-${about['commit']}.json',
-    );
-    _write(file, {...about, 'scenarios': results}, isPretty: true);
-    _show(results);
-    stdout.writeln('\nSaved to ${file.path}');
   } finally {
     await phone.stop();
   }
 }
+
+/// The equations a recording starts with.
+List<Object?> _equations(Map<String, Object?> recording) => [
+  for (final item in (recording['start']! as Map)['items'] as List)
+    (item as Map)['source'],
+];
 
 List<double> _values(Object? runs, String measure) => [
   for (final run in (runs! as List).cast<Map<String, Object?>>())
@@ -426,11 +451,13 @@ Future<void> _versus(
             name: <String, Object?>{'runs': <Map<String, double>>[]},
         },
     ];
+    late Map<String, Object?> about;
     for (var round = 1; round <= count; round++) {
       for (final (i, path) in [folder.path, '.'].indexed) {
         stdout.writeln('\nRound $round of $count, ${i == 0 ? commit : 'now'}');
         final phone = await Phone.start(device, folder: path);
         try {
+          about = await _describe(phone.info);
           for (final name in names) {
             final runs = await _runs(phone, name, 1);
             (results[i][name]!['runs']! as List).addAll(runs);
@@ -442,6 +469,11 @@ Future<void> _versus(
     }
     stdout.writeln('\n$commit  ->  now');
     _showChanges(results.first, results.last);
+    _save(about, {
+      'comparedWith': await _git(['rev-parse', '--short', commit]),
+      'before': results.first,
+      'after': results.last,
+    }, kind: 'versus');
   } finally {
     await _git(['worktree', 'remove', '--force', folder.path]);
   }
@@ -468,18 +500,12 @@ Future<void> _long(String device, String name, int minutes) async {
         '${column('memory', 14)}',
       );
     }
-    final about = await _describe(phone);
-    final file = File(
-      'benchmark/results/${about['system']}/long/'
-      '${(about['date']! as String).split('T').first}-${about['commit']}.json',
-    );
-    _write(file, {
-      ...about,
+    _save(await _describe(phone.info), {
       'scenario': name,
+      'equations': _equations(recording),
       'recorded': recording['recorded'],
       'runs': runs,
-    }, isPretty: true);
-    stdout.writeln('\nSaved to ${file.path}');
+    }, kind: 'long');
   } finally {
     await phone.stop();
   }
@@ -503,6 +529,16 @@ Future<void> _startup(String device, int count) async {
   stdout.writeln(
     '\rTime until the graph appears: ${median(times).toStringAsFixed(0)} ms '
     '(varies ${(noise(times) * 100).toStringAsFixed(0)}%)',
+  );
+  final phone = (await _phones()).firstWhere((phone) => phone['id'] == device);
+  final isApple = '${phone['targetPlatform']}'.startsWith('ios');
+  _save(
+    await _describe({
+      'system': isApple ? 'ios' : 'android',
+      'version': phone['sdk'],
+    }),
+    {'milliseconds': times},
+    kind: 'startup',
   );
 }
 
