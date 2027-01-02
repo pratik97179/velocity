@@ -251,10 +251,16 @@ final Map<String, double Function(double)> _functions = {
   'ceil': (v) => v.isFinite ? v.ceilToDouble() : v,
 };
 
+/// pow(a, b) is another way to write a^b, and the only function of two values.
+const String _pow = 'pow';
+
+double _raise(double base, double exponent) =>
+    math.pow(base, exponent).toDouble();
+
 const Map<String, double> _constants = {'pi': math.pi, 'e': math.e};
 
 /// Names longer than one letter, longest first so that sinh wins over sin.
-final List<String> _longNames = [..._functions.keys, 'pi', 'theta']
+final List<String> _longNames = [..._functions.keys, _pow, 'pi', 'theta']
   ..sort((a, b) => b.length.compareTo(a.length));
 
 enum _TokenType { number, name, symbol, end }
@@ -289,7 +295,7 @@ List<_Token> _tokenize(String source) {
       );
       tokens.add((type: _TokenType.name, text: name == 'theta' ? theta : name));
       i += name.length;
-    } else if ('+-*/^()'.contains(char)) {
+    } else if ('+-*/^(),'.contains(char)) {
       tokens.add((type: _TokenType.symbol, text: char));
       i++;
     } else {
@@ -320,6 +326,7 @@ class _Parser {
 
   _Expression parse() {
     final expression = _sum();
+    _rejectComma();
     if (_nextIs(')')) {
       throw const EquationException('There is a ) without a matching (');
     }
@@ -366,7 +373,7 @@ class _Parser {
   _Expression _power() {
     final base = _value();
     if (!_take('^')) return base;
-    return _combine(base, _signed(), (a, b) => math.pow(a, b).toDouble());
+    return _combine(base, _signed(), _raise);
   }
 
   _Expression _value() {
@@ -397,14 +404,20 @@ class _Parser {
   }
 
   _Expression _named(String name) {
-    final function = _functions[name];
-    if (function != null) {
-      if (!_take('(')) {
+    if (name == _pow) {
+      _open(name, 'x, 2');
+      final base = _sum();
+      if (!_take(',')) {
         throw EquationException(
-          '$name needs brackets, like $name(x)',
+          'pow needs two values, like pow(x, 2)',
           isIncomplete: _next.type == _TokenType.end,
         );
       }
+      return _combine(base, _untilClosed(), _raise);
+    }
+    final function = _functions[name];
+    if (function != null) {
+      _open(name, 'x');
       return _apply(_untilClosed(), function);
     }
     final constant = _constants[name];
@@ -421,8 +434,25 @@ class _Parser {
     );
   }
 
+  /// Takes the bracket after the function [name]. [example] goes inside it.
+  void _open(String name, String example) {
+    if (_take('(')) return;
+    throw EquationException(
+      '$name needs brackets, like $name($example)',
+      isIncomplete: _next.type == _TokenType.end,
+    );
+  }
+
+  void _rejectComma() {
+    if (!_nextIs(',')) return;
+    throw const EquationException(
+      'A comma is only for the two values of pow(x, 2)',
+    );
+  }
+
   _Expression _untilClosed() {
     final inner = _sum();
+    _rejectComma();
     if (!_take(')')) {
       throw const EquationException('A ) is missing', isIncomplete: true);
     }
