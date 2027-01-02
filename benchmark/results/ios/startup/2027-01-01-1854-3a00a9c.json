@@ -1,0 +1,14 @@
+{
+  "note": "Median of 2 runs. The single times were not kept.",
+  "date": "2027-01-01T18:54",
+  "commit": "3a00a9c",
+  "uncommitted": [
+    "lib/graph_model.dart",
+    "lib/plane_painter.dart",
+    "lib/surface_scene.dart",
+    "pubspec.lock"
+  ],
+  "flutter": "3.47.9",
+  "system": "ios",
+  "median": 209
+}

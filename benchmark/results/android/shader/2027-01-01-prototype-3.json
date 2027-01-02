@@ -1,0 +1,22 @@
+{
+  "note": "Shader prototype, no touches. Speed only. lean: split equations only. flower: one equation compiled in advance. 0.5: half resolution.",
+  "date": "2027-01-01",
+  "commit": "690213f",
+  "system": "android",
+  "screen": "360x784 at 3x for speed, 360x200 at 3x for correctness",
+  "results": [
+    "ms zoom 1.0 cpu 1.0: 47.3  empty 1.0: 6.2  levels 1.0: 235.0  lean 1.0: 34.9  lean 0.5: 9.6 | x^3 + y^3 + z^3 = 169",
+    "ms zoom 0.44 cpu 1.0: 43.5  empty 1.0: 2.6  levels 1.0: 235.4  lean 1.0: 34.7  lean 0.5: 10.7 | x^3 + y^3 + z^3 = 169",
+    "ms zoom 1.0 cpu 1.0: 61.2  empty 1.0: 3.3  levels 1.0: 247.8  lean 1.0: 45.4  lean 0.5: 17.4 | z^2 = sin(x) + tan(y)",
+    "ms zoom 0.44 cpu 1.0: 58.6  empty 1.0: 2.7  levels 1.0: 250.7  lean 1.0: 50.5  lean 0.5: 13.3 | z^2 = sin(x) + tan(y)",
+    "ms zoom 1.0 cpu 1.0: 75.5  empty 1.0: 1.7  levels 1.0: 258.2  lean 1.0: 105.8  lean 0.5: 34.6  flower 1.0: 24.8  flower 0.5: 9.4 | z^2 = tan(x + sin(y)) + r cos(5theta) - x^3/20 + sqrt(abs(x y))",
+    "ms zoom 0.44 cpu 1.0: 84.7  empty 1.0: 5.4  levels 1.0: 260.5  lean 1.0: 120.8  lean 0.5: 41.7  flower 1.0: 20.7  flower 0.5: 9.9 | z^2 = tan(x + sin(y)) + r cos(5theta) - x^3/20 + sqrt(abs(x y))",
+    "ms zoom 1.0 cpu 1.0: 87.4  empty 1.0: 7.8  levels 1.0: 260.1  lean 1.0: 94.2  lean 0.5: 29.6 | z^2 + x y sin(z) = tan(x) cosh(y/5) + cos(2r) ln(1 + r^2)",
+    "ms zoom 0.44 cpu 1.0: 62.4  empty 1.0: -7.3  levels 1.0: 272.5  lean 1.0: 120.2  lean 0.5: 40.4 | z^2 + x y sin(z) = tan(x) cosh(y/5) + cos(2r) ln(1 + r^2)",
+    "ms zoom 1.0 cpu 1.0: 47.1  empty 1.0: 7.2  levels 1.0: 236.5  lean 1.0: 40.5  lean 0.5: 11.5 | z^2 x = 1 + floor(y) + sin(x)",
+    "ms zoom 0.44 cpu 1.0: 53.6  empty 1.0: 7.7  levels 1.0: 245.4  lean 1.0: 40.1  lean 0.5: 10.8 | z^2 x = 1 + floor(y) + sin(x)",
+    "ms zoom 1.0 cpu 1.0: 72.0  empty 1.0: 2.5  levels 1.0: 273.5 | z + sin(x z) = y cos(x)",
+    "ms zoom 0.44 cpu 1.0: 90.8  empty 1.0: 4.4  levels 1.0: 264.5 | z + sin(x z) = y cos(x)",
+    "done"
+  ]
+}

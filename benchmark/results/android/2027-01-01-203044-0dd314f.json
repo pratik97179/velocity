@@ -1,0 +1,91 @@
+{
+  "note": "Trial with made-up touches, the same as at 19:18.",
+  "date": "2027-01-01T20:30:44.292900",
+  "commit": "0dd314f",
+  "uncommitted": [
+    "lib/graph_model.dart"
+  ],
+  "flutter": "3.47.9",
+  "system": "android",
+  "version": "IV2201_11_F.64",
+  "refreshRate": 90.0,
+  "screen": [
+    1080.0,
+    2352.0,
+    3.0,
+    0.0,
+    107.0,
+    0.0,
+    0.0
+  ],
+  "scenarios": {
+    "heavy-2d": {
+      "equations": [
+        "z^2 = sin(x) + tan(y)"
+      ],
+      "recorded": "2027-01-01T19:18:27.813261",
+      "runs": [
+        {
+          "frames": 54.0,
+          "missed": 38.88888888888889,
+          "memory": 9.096298217773438,
+          "cleanups": 96.0,
+          "ui.p50": 0.564,
+          "ui.p90": 60.389,
+          "ui.p99": 108.775,
+          "ui.worst": 110.366,
+          "raster.p50": 4.546,
+          "raster.p90": 6.393,
+          "raster.p99": 7.365,
+          "raster.worst": 13.837,
+          "contours.p50": 38.873,
+          "contours.p90": 102.201,
+          "contours.worst": 107.287,
+          "touch.p50": 6.464,
+          "touch.p99": 101.207,
+          "touch.worst": 109.394
+        },
+        {
+          "frames": 51.0,
+          "missed": 31.372549019607842,
+          "memory": 9.102554321289062,
+          "cleanups": 77.0,
+          "ui.p50": 0.52,
+          "ui.p90": 61.591,
+          "ui.p99": 163.632,
+          "ui.worst": 163.632,
+          "raster.p50": 7.346,
+          "raster.p90": 9.592,
+          "raster.p99": 10.57,
+          "raster.worst": 10.57,
+          "contours.p50": 44.885,
+          "contours.p90": 146.899,
+          "contours.worst": 149.323,
+          "touch.p50": 12.091,
+          "touch.p99": 153.095,
+          "touch.worst": 161.202
+        },
+        {
+          "frames": 52.0,
+          "missed": 42.30769230769231,
+          "memory": 9.107711791992188,
+          "cleanups": 78.0,
+          "ui.p50": 0.52,
+          "ui.p90": 61.076,
+          "ui.p99": 137.424,
+          "ui.worst": 139.59,
+          "raster.p50": 9.077,
+          "raster.p90": 10.756,
+          "raster.p99": 12.581,
+          "raster.worst": 12.795,
+          "contours.p50": 45.954,
+          "contours.p90": 120.848,
+          "contours.worst": 125.413,
+          "touch.p50": 14.388,
+          "touch.p99": 138.308,
+          "touch.worst": 138.809
+        }
+      ]
+    }
+  }
+}
