@@ -158,7 +158,7 @@ In short: the text becomes a function, the function is evaluated at many points,
 ### Workflow
 
 ```mermaid
-flowchart LR
+flowchart TD
   A[Text] --> B[Parse]
   B --> C{Form of the equation}
   C -->|Curve| D[Trace along its input]
